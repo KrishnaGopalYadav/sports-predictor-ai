@@ -293,3 +293,17 @@ def evaluate_match_after_result(match_id: int, db: Session = Depends(get_db)):
     except Exception:
         db.rollback()
         raise
+
+
+from app.config import settings
+
+
+@router.get("/app/release")
+def app_release_metadata():
+    return {
+        "version": settings.release_version,
+        "minimumSupportedVersion": settings.minimum_mobile_version,
+        "androidStoreUrl": settings.android_store_url,
+        "iosStoreUrl": settings.ios_store_url,
+        "releaseNotesUrl": settings.release_notes_url,
+    }

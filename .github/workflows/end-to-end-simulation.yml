@@ -82,7 +82,9 @@ jobs:
               "rows":[{"probabilities":{"home":0.7,"draw":0.2,"away":0.1},
                        "actual_result":"home"}]})
           assert score["count"] == 1 and score["log_loss"] > 0
-          print(json.dumps({"cricket":cricket,"football":football,"evaluation":score}, indent=2))
+          release = json.load(urlopen(base + "/api/v1/app/release", timeout=10))
+          assert release["version"] and release["minimumSupportedVersion"]
+          print(json.dumps({"cricket":cricket,"football":football,"evaluation":score,"app_release":release}, indent=2))
           PY
       - name: Upload API logs on failure
         if: failure()
@@ -107,7 +109,11 @@ jobs:
       - name: Install frontend dependencies
         run: npm install --no-audit --no-fund
       - name: Build Next.js production application
-        run: npm run build
+        run: |
+          npm run build
+          test -f out/index.html
+          test -f out/manifest.json
+          test -f out/sw.js
         env:
           NEXT_TELEMETRY_DISABLED: "1"
           NEXT_PUBLIC_API_BASE_URL: http://127.0.0.1:8000
@@ -119,3 +125,37 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate Compose configuration
         run: docker compose config --quiet
+
+
+  platform-config-validation:
+    name: Validate mobile and desktop app configuration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate GitHub Actions YAML syntax
+        run: ruby -e 'require "yaml"; ARGV.each { |file| YAML.parse_file(file) }; puts "Workflow YAML syntax is valid."' .github/workflows/*.yml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Validate platform configuration files
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          for name in ("frontend/capacitor.config.ts", "src-tauri/tauri.conf.json", "src-tauri/capabilities/default.json", "frontend/public/manifest.json"):
+              path = Path(name)
+              assert path.exists(), f"missing {name}"
+          json.loads(Path("src-tauri/tauri.conf.json").read_text())
+          json.loads(Path("src-tauri/capabilities/default.json").read_text())
+          json.loads(Path("frontend/public/manifest.json").read_text())
+          PY
+      - name: Validate Capacitor Android project generation
+        working-directory: frontend
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+          npx cap add android
+          npx cap sync android
+      - name: Validate desktop icon generation
+        working-directory: frontend
+        run: npx tauri icon public/icon.svg --output ../src-tauri/icons

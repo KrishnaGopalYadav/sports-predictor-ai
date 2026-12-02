@@ -1,0 +1,15 @@
+{
+  "id": "/",
+  "name": "Sports Predictor AI",
+  "short_name": "Sports Predictor",
+  "description": "Cricket and football intelligence, forecasts and match analysis.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f6f8f5",
+  "theme_color": "#14251e",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

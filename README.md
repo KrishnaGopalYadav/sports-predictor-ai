@@ -68,6 +68,10 @@ Web / APIs
 
 The system must never silently change a production model merely because an LLM found a new article.
 
+## Product platforms
+
+The product is being prepared for a shared web, Android, iPhone, iPad, macOS and Windows experience. See `docs/MULTI_PLATFORM_AND_RELEASES.md` for the platform architecture, deployment prerequisites, app-store distribution and update/rollback strategy. The repository includes a PWA foundation, Capacitor mobile configuration, Tauri desktop shell, a central app-release metadata API and gated deployment/release workflows. Public release is not enabled until production hosting, domains, store accounts and signing credentials are configured.
+
 ## Repository documentation
 
 - `docs/SPORTS_PREDICTOR_DESIGN.md` — complete product, architecture, R1/R2 and 2–3 month local validation plan.
