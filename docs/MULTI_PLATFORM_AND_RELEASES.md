@@ -59,14 +59,14 @@ Tauri's updater distributes signed update bundles and a signed update manifest. 
 - `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: desktop update signing.
 - `TAURI_UPDATER_PUBLIC_KEY`: matching public key, inserted into the Tauri bundle config during CI.
 - Android signing keystore and passwords: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
-- Apple distribution certificate, password, provisioning profile and App Store Connect API credentials for signed iOS distribution.
+- iOS distribution certificate/profile secrets: `IOS_DISTRIBUTION_CERTIFICATE_BASE64`, `IOS_DISTRIBUTION_CERTIFICATE_PASSWORD`, `IOS_PROVISIONING_PROFILE_BASE64`, `IOS_PROVISIONING_PROFILE_NAME`, `IOS_KEYCHAIN_PASSWORD`, and `APPLE_TEAM_ID`. Set Actions variable `ENABLE_IOS_STORE_BUILD=true` to enable the signed IPA archive job. Upload the resulting IPA to App Store Connect for review; store submission is not automatic.
 - Apple Developer Program and Google Play developer accounts are required for store publication.
 
 The API release metadata endpoint is `GET /api/v1/app/release`. Set `RELEASE_VERSION`, `MINIMUM_MOBILE_VERSION`, `ANDROID_STORE_URL`, `IOS_STORE_URL` and `RELEASE_NOTES_URL` in the API hosting environment. The mobile shell compares its installed binary version with this server-controlled metadata and directs users to the appropriate official store when a newer binary is available. For a forced security/compatibility update, raise `MINIMUM_MOBILE_VERSION`.
 
 The desktop app checks the signed Tauri updater manifest from the GitHub Release and offers an in-app install/restart action. Its private signing key stays in CI; the corresponding public key is embedded in the application.
 
-The workflows deliberately fail early when required production secrets are missing. A successful local/CI build is not the same as a signed, store-approved public release.
+The Android release job requires the Android keystore secrets and produces a signed AAB. The iOS simulator job is for QA; the optional signed iOS App Store archive is enabled only when `ENABLE_IOS_STORE_BUILD=true` and its Apple signing secrets are supplied. The workflows deliberately fail early when required production secrets are missing. A successful local/CI build is not the same as a signed, store-approved public release.
 
 ## App identity and launch preparation
 
