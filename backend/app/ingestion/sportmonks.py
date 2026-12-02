@@ -98,7 +98,11 @@ class SportmonksClient:
                 raise ProviderError("Sportmonks data field must be an array or object")
             results.extend(item for item in data if isinstance(item, dict))
             pagination = payload.get("pagination") or (payload.get("meta") or {}).get("pagination") or {}
-            if not pagination.get("has_more"):
+            has_more = pagination.get("has_more")
+            if has_more is None and pagination.get("total_pages") is not None:
+                current_page = int(pagination.get("current_page") or query.get("page", "1"))
+                has_more = current_page < int(pagination.get("total_pages") or 0)
+            if not has_more:
                 return results
             next_page = pagination.get("next_page")
             if next_page:
