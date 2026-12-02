@@ -1,11 +1,12 @@
 """Trained-model lifecycle APIs. Candidates are never promoted automatically."""
 import json
+from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.sports.model_registry import ModelVersion
 from app.ml.trained_models import train_candidate, predict_with_champion
-from app.models import Match
+from app.models import Match, MatchStatus, Team, Competition, Prediction
 
 router=APIRouter(prefix="/api/v1",tags=["trained models"])
 
@@ -60,3 +61,44 @@ def predict_trained(match_id:int,db:Session=Depends(get_db)):
     except ValueError as exc:
         db.rollback()
         raise HTTPException(422,detail=str(exc))
+
+@router.post("/predictions/generate-upcoming")
+def generate_upcoming_predictions(payload:dict,db:Session=Depends(get_db)):
+    sport=payload.get("sport")
+    if sport not in (None,"cricket","football"): raise HTTPException(422,detail="sport must be cricket or football")
+    horizon=max(1,min(int(payload.get("horizon_days",30)),180))
+    now=datetime.now(timezone.utc); query=db.query(Match).filter(Match.status==MatchStatus.scheduled,
+        Match.scheduled_at>=now,Match.scheduled_at<=now+timedelta(days=horizon))
+    if sport: query=query.filter(Match.sport==sport)
+    matches=query.order_by(Match.scheduled_at.asc()).limit(500).all()
+    generated=refreshed=skipped=0; results=[]
+    for match in matches:
+        try:
+            item=predict_with_champion(db,match.id)
+            generated+=1; refreshed+=int(item.get("refreshed",False)); results.append(item)
+        except LookupError:
+            skipped+=1
+    db.commit()
+    return {"sport":sport,"horizon_days":horizon,"fixtures_considered":len(matches),
+        "predictions_available":generated,"predictions_created_or_refreshed":refreshed,
+        "skipped_without_champion_or_features":skipped,"items":results}
+
+@router.get("/matches/upcoming/predictions")
+def upcoming_predictions(sport:str|None=None,horizon_days:int=30,db:Session=Depends(get_db)):
+    if sport not in (None,"cricket","football"): raise HTTPException(422,detail="invalid sport")
+    horizon=max(1,min(horizon_days,180)); now=datetime.now(timezone.utc)
+    q=db.query(Match).filter(Match.status==MatchStatus.scheduled,Match.scheduled_at>=now,
+        Match.scheduled_at<=now+timedelta(days=horizon))
+    if sport: q=q.filter(Match.sport==sport)
+    matches=q.order_by(Match.scheduled_at.asc()).limit(500).all(); items=[]
+    for match in matches:
+        home,away=db.get(Team,match.home_team_id),db.get(Team,match.away_team_id)
+        competition=db.get(Competition,match.competition_id) if match.competition_id else None
+        pred=db.query(Prediction).filter_by(match_id=match.id).order_by(Prediction.created_at.desc()).first()
+        items.append({"match_id":match.id,"sport":match.sport.value,"scheduled_at":match.scheduled_at,
+            "home_team":home.name if home else None,"away_team":away.name if away else None,
+            "competition":competition.name if competition else None,
+            "prediction":({"model_version":pred.model_version,"home":pred.probability_home,
+                "draw":pred.probability_draw,"away":pred.probability_away,"created_at":pred.created_at} if pred else None)})
+    return {"items":items,"count":len(items),"horizon_days":horizon,"source":"persisted_database"}
+

@@ -130,6 +130,9 @@ def sync_fixtures(payload: dict, x_ingestion_token: str | None = Header(default=
             db.add(BackgroundJob(job_type="post_match_evaluation",payload=json.dumps({"match_id":completed_id}),
                 status="queued",attempts=0,available_at=datetime.now(timezone.utc),created_at=datetime.now(timezone.utc)))
     completed_total=db.query(Match).filter(Match.sport==sport,Match.status==MatchStatus.completed).count()
+    if newly_completed:
+        db.add(BackgroundJob(job_type="pre_match_refresh",payload=json.dumps({"sport":sport_value}),
+            status="queued",attempts=0,available_at=datetime.now(timezone.utc),created_at=datetime.now(timezone.utc)))
     if newly_completed and completed_total>=30:
         db.add(BackgroundJob(job_type="model_training",payload=json.dumps({"sport":sport_value}),
             status="queued",attempts=0,available_at=datetime.now(timezone.utc),created_at=datetime.now(timezone.utc)))
@@ -179,6 +182,8 @@ def ingest_completed_result(match_id:int,payload:dict,x_ingestion_token:str|None
         if db.query(Prediction).filter_by(match_id=match_id).count():
             db.add(BackgroundJob(job_type="post_match_evaluation",payload=json.dumps({"match_id":match_id}),
                 status="queued",attempts=0,available_at=datetime.now(timezone.utc),created_at=datetime.now(timezone.utc)))
+        db.add(BackgroundJob(job_type="pre_match_refresh",payload=json.dumps({"sport":match.sport.value}),
+            status="queued",attempts=0,available_at=datetime.now(timezone.utc),created_at=datetime.now(timezone.utc)))
         completed=db.query(Match).filter(Match.sport==match.sport,Match.status==MatchStatus.completed).count()
         if completed>=30:
             db.add(BackgroundJob(job_type="model_training",payload=json.dumps({"sport":match.sport.value}),

@@ -99,8 +99,12 @@ def predict_with_champion(db,match_id):
         json.loads(model.scales_json),json.loads(model.coefficients_json),json.loads(model.intercepts_json),model.temperature)
     classes=json.loads(model.classes_json); result={classes[i]:p[i] for i in range(len(classes))}
     from app.models import Prediction
-    prediction=Prediction(match_id=match_id,model_version=model.model_version,created_at=datetime.now(timezone.utc),
-        feature_snapshot=snap.features,probability_home=result["home"],probability_draw=result.get("draw"),probability_away=result["away"])
-    db.add(prediction); db.flush()
+    latest=db.query(Prediction).filter_by(match_id=match_id).order_by(Prediction.created_at.desc()).first()
+    if latest and latest.model_version==model.model_version and latest.feature_snapshot==snap.features:
+        prediction=latest
+    else:
+        prediction=Prediction(match_id=match_id,model_version=model.model_version,created_at=datetime.now(timezone.utc),
+            feature_snapshot=snap.features,probability_home=result["home"],probability_draw=result.get("draw"),probability_away=result["away"])
+        db.add(prediction); db.flush()
     return {"prediction_id":prediction.id,"match_id":match_id,"model_version":model.model_version,
-        "probabilities":result,"as_of":snap.as_of,"status":"trained_candidate_promoted"}
+        "probabilities":result,"as_of":snap.as_of,"status":"trained_candidate_promoted","refreshed":prediction is not latest}

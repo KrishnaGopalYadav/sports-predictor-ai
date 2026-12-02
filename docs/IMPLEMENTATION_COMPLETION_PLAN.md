@@ -70,3 +70,19 @@ GET /api/v1/models lists candidates and champions. POST /api/v1/models/{id}/prom
 - The normalized cricket result_data shape has innings[] entries with innings_number, batting_team, runs, wickets, legal_balls, extras, batting[] and bowling[].
 - The normalized football result_data shape has match_stats (home_goals, away_goals, optional home_xg/away_xg) and players[] with player_name, team_name, minutes_played and available event statistics.
 - The persisted structured records feed the existing time-aware feature builder and historical player forecast endpoint for future matches. Only completed matches scheduled strictly before a target are eligible.
+
+
+## Player-history forecasts and grounded RAG answers
+
+- POST /api/v1/players/{player_id}/historical-forecast calculates an experimental Poisson rate forecast from persisted cricket batting/bowling or football player-match statistics. With a target match, only completed performances strictly before its scheduled time are eligible; source match IDs, sample size and cutoff are returned and a PlayerPrediction record is saved.
+- This is a historical-data-derived baseline, not a fitted/calibrated player model. Lineup/availability uncertainty and role/competition-specific training remain outstanding.
+- POST /api/v1/research/answer retrieves as-of-filtered evidence and, when OLLAMA_CHAT_URL is configured, passes only retrieved chunks to a local Ollama chat model with source-grounding and abstention instructions. It returns explicit citations. Without a configured chat model, it returns retrieved context without inventing an answer.
+- Configure OLLAMA_CHAT_URL and OLLAMA_CHAT_MODEL to enable local answer generation.
+
+## Upcoming prediction refresh and final scorecard propagation
+
+- POST /api/v1/predictions/generate-upcoming generates or refreshes predictions for future scheduled fixtures using the promoted champion and the latest completed-match features.
+- GET /api/v1/matches/upcoming/predictions lists fixtures with their latest persisted probabilities.
+- The worker refreshes future predictions on a configurable interval and after new match completion. Existing predictions are not duplicated if the champion and feature snapshot have not changed.
+- POST /api/v1/matches/{match_id}/results accepts normalized final cricket innings/batting/bowling data or football match/player statistics. The same result_data object can be included in a completed fixture sync.
+- Completed scorecards are persisted into structured sport-specific tables, so team-form features and historical player forecasts can use the verified result in subsequent matches. The feature builder enforces the target match's strict historical cutoff.
