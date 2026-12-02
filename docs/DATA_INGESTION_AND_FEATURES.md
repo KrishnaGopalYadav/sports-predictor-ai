@@ -43,4 +43,15 @@ curl -X POST "http://localhost:8000/api/v1/features/snapshot/123?lookback=5"
 curl "http://localhost:8000/api/v1/features/snapshot/123"
 ```
 
-The feature service is an initial leakage-safe foundation, not yet a fitted training pipeline. Model training, walk-forward backtesting, probability calibration and model promotion remain separate gates.
+## Walk-forward Elo backtesting
+
+The current backtest replays completed fixtures in kickoff order. Each prediction is generated from ratings learned only from earlier kickoff times; all fixtures at the same kickoff time are predicted before any of their results update ratings. Per-match probabilities, pre-match ratings, final ratings, Log Loss and Brier score are persisted.
+
+```bash
+curl -X POST http://localhost:8000/api/v1/backtests/elo \
+  -H "Content-Type: application/json" \
+  -d '{"sport":"football","k_factor":20,"home_advantage":55}'
+curl http://localhost:8000/api/v1/backtests/1
+```
+
+This is a chronological Elo replay baseline, not a trained machine-learning model. Feature-based model training, calibration and champion promotion remain separate gates.
