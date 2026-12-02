@@ -1,7 +1,7 @@
 """Chronological Elo replay and walk-forward probability evaluation."""
 from __future__ import annotations
 import json
-from datetime import datetime, timezone
+from itertools import groupby
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -39,41 +39,48 @@ def run_walk_forward_elo(db: Session, sport: str, k_factor: float = 20.0,
     predictions: list[dict] = []
     latest_source = None
 
-    for match in matches:
-        home = db.get(Team, match.home_team_id)
-        away = db.get(Team, match.away_team_id)
-        if home is None or away is None:
-            continue
-        actual = _actual_result(match, home.name, away.name, sport)
-        if actual is None:
-            continue
+    for _, time_group in groupby(matches, key=lambda item: item.scheduled_at):
+        pending_updates = []
+        for match in time_group:
+            home = db.get(Team, match.home_team_id)
+            away = db.get(Team, match.away_team_id)
+            if home is None or away is None:
+                continue
+            actual = _actual_result(match, home.name, away.name, sport)
+            if actual is None:
+                continue
 
-        home_rating = ratings.get(home.id, initial_rating)
-        away_rating = ratings.get(away.id, initial_rating)
-        if sport == "cricket":
-            p = cricket_match_baseline(home_rating, away_rating, home_advantage)
-        else:
-            p = football_match_baseline(home_rating, away_rating, home_advantage)
-        probabilities = p["probabilities"]
-        scored_rows.append({"probabilities": probabilities, "actual_result": actual})
-        predictions.append({
-            "match_id": match.id,
-            "actual_result": actual,
-            "probabilities": probabilities,
-            "home_rating_before": home_rating,
-            "away_rating_before": away_rating,
-        })
+            # Every match at the same scheduled instant sees the same pre-kickoff ratings.
+            home_rating = ratings.get(home.id, initial_rating)
+            away_rating = ratings.get(away.id, initial_rating)
+            if sport == "cricket":
+                p = cricket_match_baseline(home_rating, away_rating, home_advantage)
+            else:
+                p = football_match_baseline(home_rating, away_rating, home_advantage)
+            probabilities = p["probabilities"]
+            scored_rows.append({"probabilities": probabilities, "actual_result": actual})
+            predictions.append({
+                "match_id": match.id,
+                "actual_result": actual,
+                "probabilities": probabilities,
+                "home_rating_before": home_rating,
+                "away_rating_before": away_rating,
+            })
 
-        if sport == "cricket":
-            expected_home_score = probabilities["home"]
-            actual_home_score = 1.0 if actual == "home" else 0.0
-        else:
-            expected_home_score = probabilities["home"] + 0.5 * probabilities["draw"]
-            actual_home_score = 1.0 if actual == "home" else 0.5 if actual == "draw" else 0.0
-        change = k_factor * (actual_home_score - expected_home_score)
-        ratings[home.id] = home_rating + change
-        ratings[away.id] = away_rating - change
-        latest_source = match.scheduled_at
+            if sport == "cricket":
+                expected_home_score = probabilities["home"]
+                actual_home_score = 1.0 if actual == "home" else 0.0
+            else:
+                expected_home_score = probabilities["home"] + 0.5 * probabilities["draw"]
+                actual_home_score = 1.0 if actual == "home" else 0.5 if actual == "draw" else 0.0
+            change = k_factor * (actual_home_score - expected_home_score)
+            pending_updates.append((home.id, away.id, home_rating + change, away_rating - change))
+            latest_source = match.scheduled_at
+
+        # Apply outcomes only after all fixtures at this kickoff time were predicted.
+        for home_id, away_id, home_after, away_after in pending_updates:
+            ratings[home_id] = home_after
+            ratings[away_id] = away_after
 
     metrics = score_predictions(scored_rows, sport=sport)
     params = {
