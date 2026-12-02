@@ -35,7 +35,7 @@ def promote_model(model_id:int,db:Session=Depends(get_db)):
     candidate=db.get(ModelVersion,model_id)
     if candidate is None: raise HTTPException(404,detail="model not found")
     if candidate.status!="candidate": raise HTTPException(409,detail="only candidates can be promoted")
-    if candidate.test_count<5: raise HTTPException(422,detail="at least five chronological holdout matches required")
+    if candidate.test_count<20: raise HTTPException(422,detail="at least twenty chronological holdout matches required before promotion")
     champion=db.query(ModelVersion).filter_by(sport=candidate.sport,status="champion").order_by(ModelVersion.created_at.desc()).first()
     if champion:
         if json.loads(candidate.test_match_ids_json) != json.loads(champion.test_match_ids_json):

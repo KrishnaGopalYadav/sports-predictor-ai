@@ -60,7 +60,11 @@ def sync_fixtures(payload: dict, x_ingestion_token: str | None = Header(default=
         match.competition_id, match.raw_payload = competition.id if competition else None, json.dumps(item,sort_keys=True)
         if item.get("status") in {s.value for s in MatchStatus}: match.status = MatchStatus(item["status"])
         if item.get("result") is not None and match.status == MatchStatus.completed: match.result = str(item["result"])
-        if match.status == MatchStatus.completed and not was_completed: newly_completed.append(match.id)
+        if match.status == MatchStatus.completed and not was_completed:
+            newly_completed.append(match.id)
+            db.add(UserNotification(match_id=match.id,notification_type="match_completed",
+                title="Match completed",body="The provider marked this fixture as completed.",
+                payload=json.dumps({"result":match.result}),created_at=datetime.now(timezone.utc)))
     db.flush()
     for completed_id in newly_completed:
         if db.query(Prediction).filter_by(match_id=completed_id).count():
@@ -122,6 +126,10 @@ def ingest_live_events(match_id:int,payload:dict,x_ingestion_token:str|None=Head
             event_type=str(item.get("event_type","state_update")),occurred_at=occurred,payload=json.dumps(update,sort_keys=True),received_at=now))
         db.flush()
         inserted+=1
+        if item.get("event_type") in {"lineup_confirmed","lineup_update"}:
+            db.add(UserNotification(match_id=match_id,notification_type="lineup_update",
+                title="Lineup update received",body="A provider lineup update was recorded.",
+                payload=json.dumps({"provider":provider,"external_event_id":external}),created_at=now))
         if occurred < last: older+=1; continue
         state.update(update); last=occurred
     if inserted:
