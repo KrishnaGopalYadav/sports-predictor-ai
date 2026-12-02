@@ -3,6 +3,8 @@ import PwaRegister from "./pwa-register";
 import DesktopUpdates from "./desktop-updates";
 import MobileUpdates from "./mobile-updates";
 
+export const viewport = { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: "#14251e" };
+
 export const metadata = {
   title: "Sports Predictor AI · Research Lab",
   description: "Cricket and football intelligence, forecasts and match analysis.",
