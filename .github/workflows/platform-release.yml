@@ -28,6 +28,10 @@ jobs:
         id: version
         shell: bash
         run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - name: Validate production API URL
+        env:
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
+        run: test -n "$API_BASE_URL" || { echo "Set Actions variable API_BASE_URL to the public HTTPS API URL."; exit 1; }
       - name: Build shared web assets
         working-directory: frontend
         env:
@@ -121,6 +125,9 @@ jobs:
           config["version"] = os.environ["RELEASE_VERSION"]
           path.write_text(json.dumps(config, indent=2) + "\n")
           PY
+      - name: Generate desktop icons
+        working-directory: frontend
+        run: npx tauri icon public/icon.svg --output ../src-tauri/icons
       - name: Build signed desktop installers and updater artifacts
         uses: tauri-apps/tauri-action@v0
         env:
