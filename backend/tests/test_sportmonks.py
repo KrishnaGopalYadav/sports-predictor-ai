@@ -37,6 +37,16 @@ class SportmonksNormalizerTests(unittest.TestCase):
         self.assertEqual(item["result"], "home")
         self.assertEqual(item["scheduled_at"], "2026-12-10T14:00:00+00:00")
 
+    def test_terminal_cricket_status_overrides_stale_live_flag(self):
+        item = normalize_cricket_fixture({
+            "id": 43, "localteam_id": 1, "visitorteam_id": 2,
+            "localteam": {"data": {"name": "India"}},
+            "visitorteam": {"data": {"name": "Australia"}},
+            "starting_at": "2026-12-10T14:00:00Z",
+            "status": "Finished", "live": 1, "winner_team_id": 1,
+        })
+        self.assertEqual(item["status"], "completed")
+
     def test_normalizes_football_participants_and_live_state(self):
         item = normalize_football_fixture({
             "id": 99, "starting_at": "2026-12-10 18:00:00",
