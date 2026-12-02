@@ -106,18 +106,38 @@ jobs:
         with:
           node-version: "20"
       - uses: dtolnay/rust-toolchain@stable
-      - name: Require desktop update signing keys
+      - name: Require desktop update and platform signing keys
         shell: bash
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_UPDATER_PUBLIC_KEY: ${{ secrets.TAURI_UPDATER_PUBLIC_KEY }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
           test -n "$TAURI_SIGNING_PRIVATE_KEY" || { echo "Configure TAURI_SIGNING_PRIVATE_KEY before public desktop releases."; exit 1; }
           test -n "$TAURI_UPDATER_PUBLIC_KEY" || { echo "Configure TAURI_UPDATER_PUBLIC_KEY before public desktop releases."; exit 1; }
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+              test -n "${!name}" || { echo "Missing macOS signing/notarization secret: $name"; exit 1; }
+            done
+          fi
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            test -n "$WINDOWS_CERTIFICATE" || { echo "Configure WINDOWS_CERTIFICATE."; exit 1; }
+            test -n "$WINDOWS_CERTIFICATE_PASSWORD" || { echo "Configure WINDOWS_CERTIFICATE_PASSWORD."; exit 1; }
+          fi
       - name: Resolve release version
         id: version
         shell: bash
         run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - name: Validate production API URL
+        env:
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
+        run: test -n "$API_BASE_URL" || { echo "Set Actions variable API_BASE_URL to the public HTTPS API URL."; exit 1; }
       - name: Build shared frontend
         working-directory: frontend
         env:
@@ -209,6 +229,18 @@ jobs:
           npm run build
           npx cap add ios
           npx cap sync ios
+      - name: Validate Apple distribution secrets
+        env:
+          IOS_CERTIFICATE: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          IOS_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          IOS_PROFILE_NAME: ${{ secrets.IOS_PROVISIONING_PROFILE_NAME }}
+          KEYCHAIN_PASSWORD: ${{ secrets.IOS_KEYCHAIN_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          for name in IOS_CERTIFICATE IOS_CERTIFICATE_PASSWORD IOS_PROFILE IOS_PROFILE_NAME KEYCHAIN_PASSWORD APPLE_TEAM_ID; do
+            test -n "${!name}" || { echo "Missing iOS signing secret: $name"; exit 1; }
+          done
       - name: Install Apple signing certificate and profile
         env:
           IOS_CERTIFICATE_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_BASE64 }}
