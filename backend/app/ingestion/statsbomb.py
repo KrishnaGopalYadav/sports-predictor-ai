@@ -39,7 +39,9 @@ def normalize_match(match: dict[str, Any], events: list[dict[str, Any]]) -> dict
         if kind == "Shot":
             row["shots"] += 1
             shot = event.get("shot") or {}
-            team_xg[row["team_name"] or ""] = team_xg.get(row["team_name"] or "", 0.0) + float(shot.get("statsbomb_xg", shot.get("xg", 0.0)) or 0.0)
+            xg_value = shot.get("statsbomb_xg", shot.get("xg"))
+            if xg_value is not None and row["team_name"]:
+                team_xg[row["team_name"]] = team_xg.get(row["team_name"], 0.0) + float(xg_value)
             outcome = (shot.get("outcome") or {}).get("name")
             if outcome in {"Goal", "Saved", "Saved to Post"}:
                 row["shots_on_target"] += 1
@@ -66,7 +68,7 @@ def normalize_match(match: dict[str, Any], events: list[dict[str, Any]]) -> dict
         "result": "home" if home_goals > away_goals else "away" if away_goals > home_goals else "draw",
         "venue": (match.get("stadium") or {}).get("name"),
         "events_count": len(events), "players": players,
-        "home_xg": team_xg.get(home, 0.0), "away_xg": team_xg.get(away, 0.0),
+        "home_xg": team_xg.get(home), "away_xg": team_xg.get(away),
         "raw_events": events,
     }
 
