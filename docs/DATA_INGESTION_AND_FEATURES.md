@@ -43,6 +43,25 @@ curl -X POST "http://localhost:8000/api/v1/features/snapshot/123?lookback=5"
 curl "http://localhost:8000/api/v1/features/snapshot/123"
 ```
 
+
+## Evidence provenance and review
+
+Evidence is stored separately from historical match outcomes. Each record captures its source, optional source URL and external ID, publication time, observation time, expiry, confidence, subject and value. New records remain `pending`; contradictory values for the same match/subject/evidence type observed within 24 hours are quarantined as `conflicted`. Only manually reviewed `verified` evidence is returned to a prediction-time query.
+
+```bash
+curl -X POST http://localhost:8000/api/v1/evidence \
+  -H "Content-Type: application/json" \
+  -d '{"match_id":123,"evidence_type":"player_availability","subject_type":"player","subject_key":"player-42","value":{"available":true},"source_name":"official-club-report","observed_at":"2026-12-01T09:00:00Z","published_at":"2026-12-01T08:00:00Z","confidence":0.95}'
+
+# Review an evidence record after checking its source
+curl -X POST http://localhost:8000/api/v1/evidence/1/verify
+
+# Only verified evidence known at the requested prediction time is returned
+curl "http://localhost:8000/api/v1/matches/123/evidence?as_of=2026-12-02T12:00:00Z"
+```
+
+This is the provider-neutral evidence/provenance layer. No live injury, lineup, weather or score provider is connected yet; a provider adapter and licensing/API credentials are still required.
+
 ## Walk-forward Elo backtesting
 
 The current backtest replays completed fixtures in kickoff order. Each prediction is generated from ratings learned only from earlier kickoff times; all fixtures at the same kickoff time are predicted before any of their results update ratings. Per-match probabilities, pre-match ratings, final ratings, Log Loss and Brier score are persisted.
