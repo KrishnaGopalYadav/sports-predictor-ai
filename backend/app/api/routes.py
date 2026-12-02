@@ -189,3 +189,35 @@ def get_feature_snapshot(match_id: int, db: Session = Depends(get_db)):
         "source_match_ids": json.loads(row.source_match_ids),
         "features": json.loads(row.features),
     }
+
+
+# Chronological Elo replay provides a genuine time-ordered baseline backtest.
+from app.ml.walk_forward import run_walk_forward_elo, get_backtest_run
+
+
+@router.post("/backtests/elo")
+def create_elo_backtest(payload: dict, db: Session = Depends(get_db)):
+    try:
+        result = run_walk_forward_elo(
+            db,
+            sport=str(payload.get("sport", "")),
+            k_factor=float(payload.get("k_factor", 20.0)),
+            home_advantage=float(payload.get("home_advantage", 55.0)),
+            initial_rating=float(payload.get("initial_rating", 1500.0)),
+        )
+        db.commit()
+        return result
+    except (ValueError, TypeError) as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.get("/backtests/{run_id}")
+def read_backtest(run_id: int, db: Session = Depends(get_db)):
+    result = get_backtest_run(db, run_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="backtest run not found")
+    return result
