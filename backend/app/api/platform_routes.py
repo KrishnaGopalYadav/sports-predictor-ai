@@ -135,7 +135,8 @@ def get_live_match(match_id:int,db:Session=Depends(get_db)):
     if match is None: raise HTTPException(404,detail="match not found")
     row=db.get(LiveMatchState,match_id)
     if row is None: return {"match_id":match_id,"available":False,"reason":"no_live_state"}
-    received=row.received_at if row.received_at.tzinfo else row.received_at.replace(tzinfo=timezone.utc)\n    age=max(0,(datetime.now(timezone.utc)-received).total_seconds()); fresh=age<=row.stale_after_seconds
+    received=row.received_at if row.received_at.tzinfo else row.received_at.replace(tzinfo=timezone.utc)
+    age=max(0,(datetime.now(timezone.utc)-received).total_seconds()); fresh=age<=row.stale_after_seconds
     latest=db.query(LivePredictionSnapshot).filter_by(match_id=match_id).order_by(LivePredictionSnapshot.created_at.desc()).first()
     return {"match_id":match_id,"available":True,"fresh":fresh,"age_seconds":age,"state_version":row.state_version,
         "event_time":row.event_time,"state":json.loads(row.state),
