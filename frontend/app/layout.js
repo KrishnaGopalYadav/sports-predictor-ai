@@ -1,12 +1,10 @@
+import "./globals.css";
+
 export const metadata = {
-  title: "Sports Predictor AI",
-  description: "Private sports prediction research platform",
+  title: "Sports Predictor AI · Research Lab",
+  description: "Local-first cricket and football prediction research, evaluation and learning.",
 };
 
 export default function RootLayout({ children }) {
-  return (
-    <html lang="en">
-      <body style={{ margin: 0, fontFamily: "system-ui, sans-serif" }}>{children}</body>
-    </html>
-  );
+  return <html lang="en"><body>{children}</body></html>;
 }

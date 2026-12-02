@@ -53,3 +53,97 @@ def list_predictions(match_id: int, db: Session = Depends(get_db)):
 def evaluate(payload: EvaluationRequest):
     result = score_predictions([row.model_dump() for row in payload.rows], sport=payload.sport)
     return {"sport": payload.sport, **result}
+
+
+# Player forecasts and synthetic lifecycle simulation are deliberately separate
+# from real match evaluation so generated fixtures cannot inflate accuracy.
+from app.models import Player
+from app.sports.learning_models import PlayerPrediction, LearningEvent
+from app.ml.simulation import player_forecast, run_simulation
+
+
+@router.post("/players/predict")
+def predict_player(payload: dict, db: Session = Depends(get_db)):
+    match_id, player_id = payload.get("match_id"), payload.get("player_id")
+    if match_id is not None and db.get(Match, int(match_id)) is None:
+        raise HTTPException(status_code=404, detail="match not found")
+    if player_id is not None and db.get(Player, int(player_id)) is None:
+        raise HTTPException(status_code=404, detail="player not found")
+    try:
+        forecast = player_forecast(
+            payload.get("sport"), payload.get("role", "player"),
+            float(payload.get("expected_minutes", 90)),
+            float(payload.get("recent_rate", 0.25)),
+            float(payload.get("availability", 1.0)),
+        )
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    if match_id is not None and player_id is not None:
+        row = PlayerPrediction(
+            match_id=int(match_id), player_id=int(player_id),
+            model_version=forecast["model_version"], metric=forecast["metric"],
+            expected_value=forecast["expected_value"],
+            threshold_probabilities=json.dumps(forecast["threshold_probabilities"]),
+            feature_snapshot=json.dumps({k: payload[k] for k in (
+                "sport", "role", "expected_minutes", "recent_rate", "availability"
+            ) if k in payload}),
+        )
+        db.add(row)
+        db.add(LearningEvent(
+            match_id=int(match_id), event_type="player_prediction_created",
+            status="recorded", detail=json.dumps({"model_version": row.model_version}),
+        ))
+        db.commit()
+    return forecast
+
+
+@router.post("/simulation/run")
+def simulation_run(db: Session = Depends(get_db)):
+    result = run_simulation()
+    db.add(LearningEvent(
+        event_type="simulation_completed", status="passed",
+        detail=json.dumps(result), dataset_kind="synthetic",
+    ))
+    db.commit()
+    return result
+
+
+@router.get("/learning/events")
+def learning_events(limit: int = 50, db: Session = Depends(get_db)):
+    if not 1 <= limit <= 200:
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 200")
+    rows = db.query(LearningEvent).order_by(LearningEvent.created_at.desc()).limit(limit).all()
+    return [{
+        "id": row.id, "match_id": row.match_id, "event_type": row.event_type,
+        "status": row.status, "dataset_kind": row.dataset_kind,
+        "detail": json.loads(row.detail), "created_at": row.created_at,
+    } for row in rows]
+
+
+@router.get("/analytics/overview")
+def analytics_overview(db: Session = Depends(get_db)):
+    from sqlalchemy import func
+    from app.models import Team, Player
+    return {
+        "matches": db.query(func.count(Match.id)).scalar() or 0,
+        "teams": db.query(func.count(Team.id)).scalar() or 0,
+        "players": db.query(func.count(Player.id)).scalar() or 0,
+        "predictions": db.query(func.count(Prediction.id)).scalar() or 0,
+        "learning_events": db.query(func.count(LearningEvent.id)).scalar() or 0,
+        "synthetic_events": db.query(func.count(LearningEvent.id)).filter(
+            LearningEvent.dataset_kind == "synthetic").scalar() or 0,
+    }
+
+
+@router.post("/learning/governance")
+def evaluate_candidate(payload: dict):
+    from app.ml.simulation import champion_challenger_decision
+    champion_rows = payload.get("champion_rows", [])
+    challenger_rows = payload.get("challenger_rows", [])
+    try:
+        return champion_challenger_decision(
+            champion_rows, challenger_rows,
+            leakage_checks_passed=payload.get("leakage_checks_passed", False),
+        )
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
