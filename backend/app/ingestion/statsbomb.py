@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.database import SessionLocal
-from app.models import Competition, Match, MatchStatus, Player, Sport, Team, Venue
+from app.models import Competition, Match, MatchEvent, MatchStatus, Player, Sport, Team, Venue
 from app.sports.models import ExternalIdentity, FootballMatchStat, FootballPlayerMatchStat
 from pathlib import Path
 from typing import Any
@@ -23,6 +23,7 @@ def normalize_match(match: dict[str, Any], events: list[dict[str, Any]]) -> dict
     home_goals = int(match.get("home_score", 0))
     away_goals = int(match.get("away_score", 0))
     players: dict[str, dict[str, Any]] = {}
+    team_xg: dict[str, float] = {}
     for event in events:
         player = (event.get("player") or {}).get("name")
         if not player:
@@ -38,13 +39,18 @@ def normalize_match(match: dict[str, Any], events: list[dict[str, Any]]) -> dict
         if kind == "Shot":
             row["shots"] += 1
             shot = event.get("shot") or {}
+            team_xg[row["team_name"] or ""] = team_xg.get(row["team_name"] or "", 0.0) + float(shot.get("statsbomb_xg", shot.get("xg", 0.0)) or 0.0)
             outcome = (shot.get("outcome") or {}).get("name")
             if outcome in {"Goal", "Saved", "Saved to Post"}:
                 row["shots_on_target"] += 1
             if outcome == "Goal":
                 row["goals"] += 1
-        elif kind == "Pass" and (event.get("pass") or {}).get("outcome") is None:
-            row["passes_completed"] += 1
+        elif kind == "Pass":
+            pass_data = event.get("pass") or {}
+            if pass_data.get("outcome") is None:
+                row["passes_completed"] += 1
+            if pass_data.get("goal_assist"):
+                row["assists"] += 1
         elif kind == "Duel" and (event.get("duel") or {}).get("type", {}).get("name") == "Tackle":
             row["tackles"] += 1
         elif kind == "Goal Keeper":
@@ -60,6 +66,8 @@ def normalize_match(match: dict[str, Any], events: list[dict[str, Any]]) -> dict
         "result": "home" if home_goals > away_goals else "away" if away_goals > home_goals else "draw",
         "venue": (match.get("stadium") or {}).get("name"),
         "events_count": len(events), "players": players,
+        "home_xg": team_xg.get(home, 0.0), "away_xg": team_xg.get(away, 0.0),
+        "raw_events": events,
     }
 
 
@@ -140,9 +148,19 @@ def persist_match(db: Session, item: dict[str, Any]) -> bool:
     db.flush()
     db.add(ExternalIdentity(provider="statsbomb_open_data", sport="football",
         entity_type="match", external_id=external_id, internal_id=match.id))
+    for sequence, event in enumerate(item.get("raw_events", []), start=1):
+        event_type = (event.get("type") or {}).get("name") or "unknown"
+        db.add(MatchEvent(
+            match_id=match.id,
+            external_id=str(event["id"]) if event.get("id") is not None else None,
+            sequence_no=sequence,
+            event_type=event_type,
+            payload=json.dumps(event, separators=(",", ":"), default=str),
+        ))
     db.add(FootballMatchStat(
         match_id=match.id, home_goals=item["home_score"],
-        away_goals=item["away_score"], source_provider="statsbomb_open_data",
+        away_goals=item["away_score"], home_xg=item.get("home_xg"),
+        away_xg=item.get("away_xg"), source_provider="statsbomb_open_data",
     ))
 
     for player_name, stats in item.get("players", {}).items():
