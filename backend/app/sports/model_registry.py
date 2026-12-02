@@ -12,6 +12,7 @@ class ModelVersion(Base):
     model_version: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
     feature_set_version: Mapped[str] = mapped_column(String(60), nullable=False)
     classes_json: Mapped[str] = mapped_column(Text, nullable=False)
+    test_match_ids_json: Mapped[str] = mapped_column(Text, nullable=False)
     means_json: Mapped[str] = mapped_column(Text, nullable=False)
     scales_json: Mapped[str] = mapped_column(Text, nullable=False)
     coefficients_json: Mapped[str] = mapped_column(Text, nullable=False)

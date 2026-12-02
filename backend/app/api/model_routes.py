@@ -37,8 +37,11 @@ def promote_model(model_id:int,db:Session=Depends(get_db)):
     if candidate.status!="candidate": raise HTTPException(409,detail="only candidates can be promoted")
     if candidate.test_count<5: raise HTTPException(422,detail="at least five chronological holdout matches required")
     champion=db.query(ModelVersion).filter_by(sport=candidate.sport,status="champion").order_by(ModelVersion.created_at.desc()).first()
-    if champion and (candidate.log_loss>=champion.log_loss or candidate.brier_score>champion.brier_score):
-        raise HTTPException(409,detail="candidate did not improve both champion log loss and Brier score on its holdout")
+    if champion:
+        if json.loads(candidate.test_match_ids_json) != json.loads(champion.test_match_ids_json):
+            raise HTTPException(409,detail="candidate and champion holdout fixtures differ; promotion requires identical test fixtures")
+        if candidate.log_loss>=champion.log_loss or candidate.brier_score>champion.brier_score:
+            raise HTTPException(409,detail="candidate did not improve both champion metrics on the identical holdout")
     if champion: champion.status="retired"
     candidate.status="champion"
     db.commit()

@@ -77,7 +77,7 @@ def train_candidate(db,sport):
     logloss,brier=_metrics(probs,[r[2] for r in test])
     version=f"{sport}-softmax-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')}"
     model=ModelVersion(sport=sport,model_name="Chronological team-form softmax",model_version=version,
-        feature_set_version=FEATURE_SET_VERSION,classes_json=json.dumps(classes),means_json=json.dumps(means),
+        feature_set_version=FEATURE_SET_VERSION,classes_json=json.dumps(classes),test_match_ids_json=json.dumps([r[0].id for r in test]),means_json=json.dumps(means),
         scales_json=json.dumps(scales),coefficients_json=json.dumps(w),intercepts_json=json.dumps(b),temperature=1.0,
         train_count=len(train),test_count=len(test),log_loss=logloss,brier_score=brier,status="candidate",
         train_cutoff=train[-1][0].scheduled_at,test_start=test[0][0].scheduled_at,created_at=datetime.now(timezone.utc))
