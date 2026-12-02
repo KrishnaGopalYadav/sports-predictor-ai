@@ -16,6 +16,6 @@ export const metadata = {
 
 export default function RootLayout({ children }) {
   return <html lang="en"><body><PwaRegister /><DesktopUpdates /><MobileUpdates />
-    <nav className="platform-nav"><Link href="/">Overview</Link><Link href="/fixtures">Fixtures</Link><Link href="/live">Live centre</Link><Link href="/research">Research / RAG</Link><Link href="/models">Model lab</Link><Link href="/operations">Operations</Link></nav>
+    <nav className="platform-nav"><Link href="/">Overview</Link><Link href="/fixtures">Fixtures</Link><Link href="/live">Live centre</Link><Link href="/research">Research / RAG</Link><Link href="/models">Model lab</Link><Link href="/players">Players</Link><Link href="/operations">Operations</Link></nav>
     {children}</body></html>;
 }

@@ -11,6 +11,7 @@ from .sports.registry import build_default_registry
 from .api.routes import router as api_router
 from .api.platform_routes import router as platform_api_router
 from .api.model_routes import router as model_api_router
+from .api.player_routes import router as player_api_router
 
 app = FastAPI(title=settings.app_name, version="0.2.0")
 app.add_middleware(
@@ -23,6 +24,7 @@ app.add_middleware(
 app.include_router(api_router)
 app.include_router(platform_api_router)
 app.include_router(model_api_router)
+app.include_router(player_api_router)
 sport_registry = build_default_registry()
 
 
