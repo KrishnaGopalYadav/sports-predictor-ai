@@ -51,7 +51,7 @@ class StatsBombPersistenceTests(unittest.TestCase):
             [
                 {"type": {"name": "Shot"}, "player": {"id": 9001, "name": "Forward"},
                  "team": {"id": 10, "name": "Home FC"},
-                 "shot": {"outcome": {"name": "Goal"}}},
+                 "shot": {"outcome": {"name": "Goal"}, "statsbomb_xg": 0.42}},
                 {"id": "event-2", "type": {"name": "Pass"}, "player": {"id": 9002, "name": "Midfielder"},
                  "team": {"id": 20, "name": "Away FC"}, "pass": {}},
             ],
