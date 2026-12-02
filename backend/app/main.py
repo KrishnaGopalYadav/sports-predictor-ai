@@ -6,9 +6,10 @@ from sqlalchemy.orm import Session
 from .config import settings
 from .database import Base, engine, get_db
 from . import models  # noqa: F401
-from .sports import learning_models, feature_models, backtest_models, evidence_models  # noqa: F401
+from .sports import learning_models, feature_models, backtest_models, evidence_models, platform_models  # noqa: F401
 from .sports.registry import build_default_registry
 from .api.routes import router as api_router
+from .api.platform_routes import router as platform_api_router
 
 app = FastAPI(title=settings.app_name, version="0.2.0")
 app.add_middleware(
@@ -19,6 +20,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(api_router)
+app.include_router(platform_api_router)
 sport_registry = build_default_registry()
 
 

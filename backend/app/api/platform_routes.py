@@ -1,0 +1,246 @@
+"""Provider-neutral fixture/live ingestion, local RAG retrieval, jobs and notifications."""
+import hashlib, json, math, os, re, urllib.request
+from datetime import datetime, timezone, timedelta
+from fastapi import APIRouter, Depends, Header, HTTPException
+from sqlalchemy.orm import Session
+from app.database import get_db
+from app.models import Match, MatchStatus, Sport, Team, Competition
+from app.sports.platform_models import ProviderSync, LiveEvent, LiveMatchState, LivePredictionSnapshot, ResearchDocument, ResearchChunk, BackgroundJob, UserNotification
+
+router = APIRouter(prefix="/api/v1", tags=["fixtures", "live", "research", "jobs", "notifications"])
+
+def _dt(value, field, required=True):
+    if not value:
+        if required: raise HTTPException(422, detail=f"{field} is required")
+        return None
+    try: parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (TypeError, ValueError): raise HTTPException(422, detail=f"{field} must be ISO-8601")
+    if parsed.tzinfo is None: raise HTTPException(422, detail=f"{field} must include timezone")
+    return parsed.astimezone(timezone.utc)
+
+def _guard(token):
+    expected = os.getenv("INGESTION_API_TOKEN", "")
+    if expected and token != expected: raise HTTPException(401, detail="invalid ingestion token")
+
+def _team(db, sport, name):
+    name = str(name or "").strip()
+    if not name: raise HTTPException(422, detail="team name cannot be empty")
+    row = db.query(Team).filter(Team.sport == sport, Team.name == name).first()
+    if row is None:
+        row = Team(sport=sport, name=name); db.add(row); db.flush()
+    return row
+
+@router.post("/providers/fixtures/sync")
+def sync_fixtures(payload: dict, x_ingestion_token: str | None = Header(default=None), db: Session = Depends(get_db)):
+    _guard(x_ingestion_token)
+    provider, sport_value, fixtures = str(payload.get("provider","")).strip(), payload.get("sport"), payload.get("fixtures")
+    if not provider or sport_value not in ("cricket","football") or not isinstance(fixtures,list):
+        raise HTTPException(422, detail="provider, sport and fixtures[] are required")
+    sport, started, created, updated = Sport(sport_value), datetime.now(timezone.utc), 0, 0
+    for item in fixtures:
+        if not isinstance(item,dict): raise HTTPException(422, detail="fixture must be an object")
+        external = str(item.get("external_id","")).strip()
+        if not external: raise HTTPException(422, detail="fixture needs stable external_id")
+        scheduled = _dt(item.get("scheduled_at"),"scheduled_at")
+        home, away = _team(db,sport,item.get("home_team")), _team(db,sport,item.get("away_team"))
+        if home.id == away.id: raise HTTPException(422, detail="home and away teams must differ")
+        competition = None
+        if item.get("competition"):
+            competition = db.query(Competition).filter_by(sport=sport,name=item["competition"],season=item.get("season")).first()
+            if competition is None:
+                competition = Competition(sport=sport,name=item["competition"],season=item.get("season")); db.add(competition); db.flush()
+        match = db.query(Match).filter_by(sport=sport,external_id=f"{provider}:{external}").first()
+        if match is None:
+            match = Match(sport=sport,external_id=f"{provider}:{external}",home_team_id=home.id,away_team_id=away.id,scheduled_at=scheduled,status=MatchStatus.scheduled)
+            db.add(match); created += 1
+        else: updated += 1
+        match.home_team_id, match.away_team_id, match.scheduled_at = home.id, away.id, scheduled
+        match.competition_id, match.raw_payload = competition.id if competition else None, json.dumps(item,sort_keys=True)
+        if item.get("status") in {s.value for s in MatchStatus}: match.status = MatchStatus(item["status"])
+        if item.get("result") is not None and match.status == MatchStatus.completed: match.result = str(item["result"])
+    finished = datetime.now(timezone.utc)
+    sync = ProviderSync(provider=provider,sport=sport_value,sync_type="fixtures",status="completed",
+        records_seen=len(fixtures),records_created=created,records_updated=updated,detail='{"contract":"normalized_fixture_v1"}',
+        started_at=started,finished_at=finished)
+    db.add(sync); db.commit()
+    return {"provider":provider,"sport":sport_value,"seen":len(fixtures),"created":created,"updated":updated,"sync_id":sync.id,
+            "status":"completed","note":"Normalized payloads persisted. This endpoint does not fetch a provider itself."}
+
+def _live_probs(sport,state):
+    """Transparent experimental heuristics; not trained or calibrated probabilities."""
+    if sport == "football":
+        if not all(k in state for k in ("home_score","away_score","minute")): return None
+        minute=max(0.0,min(120.0,float(state["minute"])))
+        remaining=max(.08,(90-min(90,minute))/90)
+        gd=float(state["home_score"])-float(state["away_score"])
+        z=(gd*1.35+.12+(float(state.get("away_red_cards",0))-float(state.get("home_red_cards",0)))*.55)/math.sqrt(remaining+.12)
+        home=1/(1+math.exp(-max(-12,min(12,z))))
+        draw=max(.03,(1-abs(gd)/3)*(1-minute/110)*.32); draw=min(draw,1-home)
+        away=max(0,1-home-draw); total=home+draw+away
+        return {"home":home/total,"draw":draw/total,"away":away/total}
+    if not all(k in state for k in ("runs","wickets","balls_remaining","target","batting_team")): return None
+    balls=max(0,float(state["balls_remaining"])); wickets=max(0,min(10,float(state["wickets"])))
+    need=max(0,float(state["target"])-float(state["runs"]))
+    if balls == 0: batting=1.0 if need <= 0 else 0.0
+    else:
+        rr=need/balls*6; wf=max(.12,(10-wickets)/10); z=(3.2-rr)*.48+(wf-.5)*2
+        batting=1/(1+math.exp(-max(-12,min(12,z))))
+    home=batting if state["batting_team"]=="home" else 1-batting
+    return {"home":home,"draw":0.0,"away":1-home}
+
+@router.post("/matches/{match_id}/live/events")
+def ingest_live_events(match_id:int,payload:dict,x_ingestion_token:str|None=Header(default=None),db:Session=Depends(get_db)):
+    _guard(x_ingestion_token)
+    match=db.get(Match,match_id)
+    if match is None: raise HTTPException(404,detail="match not found")
+    provider=str(payload.get("provider","")).strip(); events=payload.get("events")
+    if not provider or not isinstance(events,list) or not events: raise HTTPException(422,detail="provider and non-empty events[] required")
+    now=datetime.now(timezone.utc); row=db.get(LiveMatchState,match_id); state=json.loads(row.state) if row else {}
+    last=row.event_time if row else datetime.min.replace(tzinfo=timezone.utc)
+    inserted=duplicates=older=0
+    for item in events:
+        external=str(item.get("external_event_id","")).strip()
+        if not external: raise HTTPException(422,detail="event needs external_event_id")
+        occurred=_dt(item.get("occurred_at"),"occurred_at")
+        if db.query(LiveEvent).filter_by(match_id=match_id,provider=provider,external_event_id=external).first():
+            duplicates+=1; continue
+        update=item.get("state",{})
+        if not isinstance(update,dict): raise HTTPException(422,detail="event state must be an object")
+        db.add(LiveEvent(match_id=match_id,provider=provider,external_event_id=external,sequence_no=item.get("sequence_no"),
+            event_type=str(item.get("event_type","state_update")),occurred_at=occurred,payload=json.dumps(update,sort_keys=True),received_at=now))
+        inserted+=1
+        if occurred < last: older+=1; continue
+        state.update(update); last=occurred
+    if inserted:
+        if row is None:
+            row=LiveMatchState(match_id=match_id,provider=provider,state_version=1,state=json.dumps(state,sort_keys=True),
+                event_time=last,received_at=now,stale_after_seconds=int(payload.get("stale_after_seconds",120))); db.add(row)
+        else:
+            row.provider,row.state,row.event_time,row.received_at=provider,json.dumps(state,sort_keys=True),last,now
+            row.state_version+=1; row.stale_after_seconds=int(payload.get("stale_after_seconds",row.stale_after_seconds))
+        match.status=MatchStatus.live
+        probs=_live_probs(match.sport.value,state)
+        if probs:
+            db.add(LivePredictionSnapshot(match_id=match_id,state_version=row.state_version,model_version="inplay-heuristic-v1",
+                probability_home=probs["home"],probability_draw=probs["draw"],probability_away=probs["away"],
+                feature_snapshot=json.dumps(state,sort_keys=True),status="experimental",created_at=now))
+    db.commit()
+    return {"match_id":match_id,"events_inserted":inserted,"duplicates":duplicates,"out_of_order_events":older,
+        "state_version":row.state_version if row else 0,"probabilities":_live_probs(match.sport.value,state),
+        "model_status":"experimental_heuristic_not_calibrated"}
+
+@router.get("/matches/{match_id}/live")
+def get_live_match(match_id:int,db:Session=Depends(get_db)):
+    match=db.get(Match,match_id)
+    if match is None: raise HTTPException(404,detail="match not found")
+    row=db.get(LiveMatchState,match_id)
+    if row is None: return {"match_id":match_id,"available":False,"reason":"no_live_state"}
+    age=max(0,(datetime.now(timezone.utc)-row.received_at).total_seconds()); fresh=age<=row.stale_after_seconds
+    latest=db.query(LivePredictionSnapshot).filter_by(match_id=match_id).order_by(LivePredictionSnapshot.created_at.desc()).first()
+    return {"match_id":match_id,"available":True,"fresh":fresh,"age_seconds":age,"state_version":row.state_version,
+        "event_time":row.event_time,"state":json.loads(row.state),
+        "prediction":({"home":latest.probability_home,"draw":latest.probability_draw,"away":latest.probability_away,
+                       "model_version":latest.model_version,"status":latest.status} if latest and fresh else None)}
+
+def _chunks(text,size=900,overlap=120):
+    clean=re.sub(r"\s+"," ",text).strip(); out=[]; start=0
+    while start<len(clean):
+        end=min(len(clean),start+size)
+        if end<len(clean):
+            boundary=clean.rfind(" ",start,end)
+            if boundary>start+size//2: end=boundary
+        out.append(clean[start:end])
+        if end==len(clean): break
+        start=max(start+1,end-overlap)
+    return out
+
+def _embed(text):
+    url=os.getenv("OLLAMA_EMBEDDING_URL","http://localhost:11434/api/embed")
+    model=os.getenv("OLLAMA_EMBEDDING_MODEL","nomic-embed-text")
+    try:
+        req=urllib.request.Request(url,data=json.dumps({"model":model,"input":text}).encode(),headers={"Content-Type":"application/json"})
+        with urllib.request.urlopen(req,timeout=8) as response: data=json.loads(response.read().decode())
+        vectors=data.get("embeddings") or ([data["embedding"]] if data.get("embedding") else [])
+        return vectors[0] if vectors else None
+    except Exception: return None
+
+def _tokens(text): return re.findall(r"[a-z0-9]{2,}",text.lower())
+
+@router.post("/research/documents")
+def add_research_document(payload:dict,db:Session=Depends(get_db)):
+    sport,title,source,content=payload.get("sport"),str(payload.get("title","")).strip(),str(payload.get("source_name","")).strip(),str(payload.get("content","")).strip()
+    if sport not in ("cricket","football") or not title or not source or len(content)<40:
+        raise HTTPException(422,detail="sport, title, source_name and content (>=40 chars) required")
+    published=_dt(payload.get("published_at"),"published_at",False); match_id=payload.get("match_id")
+    if match_id is not None and db.get(Match,int(match_id)) is None: raise HTTPException(404,detail="match not found")
+    digest=hashlib.sha256((sport+"|"+source+"|"+(payload.get("source_url") or "")+"|"+content).encode()).hexdigest()
+    existing=db.query(ResearchDocument).filter_by(content_hash=digest).first()
+    if existing: return {"document_id":existing.id,"duplicate":True,"chunks":0}
+    now=datetime.now(timezone.utc)
+    doc=ResearchDocument(sport=sport,match_id=match_id,title=title,source_name=source,source_url=payload.get("source_url"),
+        published_at=published,fetched_at=now,content_hash=digest,metadata_json=json.dumps(payload.get("metadata",{})))
+    db.add(doc); db.flush(); parts=_chunks(content); embedded=0
+    for i,part in enumerate(parts):
+        vector=_embed(part); embedded+=int(vector is not None)
+        db.add(ResearchChunk(document_id=doc.id,chunk_index=i,content=part,embedding_json=json.dumps(vector) if vector else None,created_at=now))
+    db.commit()
+    return {"document_id":doc.id,"chunks":len(parts),"embedded_chunks":embedded,
+        "retrieval_mode":"vector" if embedded==len(parts) and parts else "lexical_fallback",
+        "note":"Local Ollama embeddings are optional. This endpoint ingests supplied text; it is not a web crawler."}
+
+@router.post("/research/search")
+def search_research(payload:dict,db:Session=Depends(get_db)):
+    query=str(payload.get("query","")).strip(); sport=payload.get("sport")
+    if len(query)<2: raise HTTPException(422,detail="query must contain at least 2 characters")
+    if sport not in (None,"cricket","football"): raise HTTPException(422,detail="invalid sport")
+    cutoff=_dt(payload.get("as_of"),"as_of",False) or datetime.now(timezone.utc); qvec=_embed(query)
+    rows=db.query(ResearchChunk,ResearchDocument).join(ResearchDocument,ResearchChunk.document_id==ResearchDocument.id).filter(ResearchDocument.fetched_at<=cutoff)
+    if sport: rows=rows.filter(ResearchDocument.sport==sport)
+    scored=[]; qwords=set(_tokens(query))
+    for chunk,doc in rows.limit(3000).all():
+        if doc.published_at and doc.published_at>cutoff: continue
+        score=0.0; mode="lexical"
+        if qvec is not None and chunk.embedding_json:
+            vec=json.loads(chunk.embedding_json)
+            if len(vec)==len(qvec):
+                dot=sum(float(a)*float(b) for a,b in zip(vec,qvec)); na=math.sqrt(sum(float(a)**2 for a in vec)); nb=math.sqrt(sum(float(b)**2 for b in qvec))
+                score=dot/(na*nb) if na and nb else 0; mode="vector"
+        if mode=="lexical":
+            words=_tokens(chunk.content); score=sum(1+math.log1p(words.count(w)) for w in qwords if w in words)/max(1,len(qwords))
+        if score>0: scored.append((score,chunk,doc,mode))
+    scored.sort(key=lambda x:x[0],reverse=True)
+    result=[{"score":round(s,4),"chunk_id":c.id,"document_id":d.id,"title":d.title,"source_name":d.source_name,
+        "source_url":d.source_url,"published_at":d.published_at,"fetched_at":d.fetched_at,"content":c.content,"retrieval_mode":m}
+        for s,c,d,m in scored[:max(1,min(int(payload.get("limit",8)),30))]]
+    return {"query":query,"as_of":cutoff,"results":result,"retrieval_mode":"vector" if qvec is not None else "lexical_fallback"}
+
+@router.post("/jobs")
+def enqueue_job(payload:dict,db:Session=Depends(get_db)):
+    kind=str(payload.get("job_type","")).strip()
+    allowed={"fixture_sync","live_refresh","post_match_evaluation","model_training","research_ingestion","notification_dispatch"}
+    if kind not in allowed: raise HTTPException(422,detail="unsupported job_type")
+    now=datetime.now(timezone.utc); row=BackgroundJob(job_type=kind,payload=json.dumps(payload.get("payload",{})),status="queued",
+        attempts=0,available_at=_dt(payload.get("available_at"),"available_at",False) or now,created_at=now)
+    db.add(row); db.commit()
+    return {"job_id":row.id,"status":"queued"}
+
+@router.get("/jobs")
+def list_jobs(limit:int=50,db:Session=Depends(get_db)):
+    if not 1<=limit<=200: raise HTTPException(422,detail="limit must be 1..200")
+    rows=db.query(BackgroundJob).order_by(BackgroundJob.created_at.desc()).limit(limit).all()
+    return [{"id":r.id,"job_type":r.job_type,"status":r.status,"attempts":r.attempts,"available_at":r.available_at,"last_error":r.last_error} for r in rows]
+
+@router.get("/notifications")
+def list_notifications(unread_only:bool=False,limit:int=50,db:Session=Depends(get_db)):
+    q=db.query(UserNotification)
+    if unread_only: q=q.filter(UserNotification.read_at.is_(None))
+    return [{"id":r.id,"match_id":r.match_id,"type":r.notification_type,"title":r.title,"body":r.body,
+        "payload":json.loads(r.payload),"read_at":r.read_at,"created_at":r.created_at}
+        for r in q.order_by(UserNotification.created_at.desc()).limit(max(1,min(limit,200))).all()]
+
+@router.post("/notifications/{notification_id}/read")
+def mark_notification_read(notification_id:int,db:Session=Depends(get_db)):
+    row=db.get(UserNotification,notification_id)
+    if row is None: raise HTTPException(404,detail="notification not found")
+    row.read_at=datetime.now(timezone.utc); db.commit()
+    return {"id":row.id,"read":True}

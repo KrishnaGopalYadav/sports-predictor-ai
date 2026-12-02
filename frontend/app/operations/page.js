@@ -1,0 +1,7 @@
+"use client";
+import {useEffect,useState} from "react";
+const API=process.env.NEXT_PUBLIC_API_BASE_URL||"http://localhost:8000";
+export default function Operations(){const [jobs,setJobs]=useState([]),[alerts,setAlerts]=useState([]),[error,setError]=useState("");
+async function load(){try{const [j,n]=await Promise.all([fetch(API+"/api/v1/jobs").then(r=>r.json()),fetch(API+"/api/v1/notifications").then(r=>r.json())]);setJobs(j);setAlerts(n)}catch(e){setError(e.message)}}
+useEffect(()=>{load()},[]);
+return <main className="platform-page"><p className="eyebrow">SYSTEM OPERATIONS</p><h1>Jobs & notifications</h1><p className="muted">Background job status and persisted notification inbox. External provider handlers and push delivery require their own integrations.</p>{error&&<p className="error">{error}</p>}<section className="panel"><div className="platform-toolbar"><h3>Background jobs</h3><button onClick={load}>Refresh</button></div>{jobs.length?jobs.map(j=><article className="platform-row" key={j.id}><b>#{j.id} · {j.job_type}</b><span>{j.status} · attempts {j.attempts}</span>{j.last_error&&<small>{j.last_error}</small>}</article>):<p>No jobs queued.</p>}</section><section className="panel"><h3>Notifications</h3>{alerts.length?alerts.map(n=><article className="platform-row" key={n.id}><b>{n.title}</b><span>{n.body}</span><small>{n.type} · {new Date(n.created_at).toLocaleString()}</small></article>):<p>No notifications.</p>}</section></main>}

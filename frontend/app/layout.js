@@ -1,10 +1,10 @@
 import "./globals.css";
+import Link from "next/link";
 import PwaRegister from "./pwa-register";
 import DesktopUpdates from "./desktop-updates";
 import MobileUpdates from "./mobile-updates";
 
 export const viewport = { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: "#14251e" };
-
 export const metadata = {
   title: "Sports Predictor AI · Research Lab",
   description: "Cricket and football intelligence, forecasts and match analysis.",
@@ -15,5 +15,7 @@ export const metadata = {
 };
 
 export default function RootLayout({ children }) {
-  return <html lang="en"><body><PwaRegister /><DesktopUpdates /><MobileUpdates />{children}</body></html>;
+  return <html lang="en"><body><PwaRegister /><DesktopUpdates /><MobileUpdates />
+    <nav className="platform-nav"><Link href="/">Overview</Link><Link href="/fixtures">Fixtures</Link><Link href="/live">Live centre</Link><Link href="/research">Research / RAG</Link><Link href="/operations">Operations</Link></nav>
+    {children}</body></html>;
 }
