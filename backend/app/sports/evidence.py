@@ -10,6 +10,12 @@ from app.models import Match
 from app.sports.evidence_models import MatchEvidence
 
 
+def _aware_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 def _timestamp(value, field: str, required: bool = False):
     if value is None:
         if required:
@@ -82,7 +88,7 @@ def ingest_evidence(db: Session, payload: dict) -> dict:
     for candidate in candidates:
         if candidate.value == value_json:
             continue
-        if abs((candidate.observed_at - observed_at).total_seconds()) <= 86400:
+        if abs((_aware_utc(candidate.observed_at) - observed_at).total_seconds()) <= 86400:
             candidate.status = "conflicted"
             conflicts.append(candidate.id)
 
@@ -108,7 +114,7 @@ def verify_evidence(db: Session, evidence_id: int, verified_by: str = "local_res
         raise LookupError("evidence not found")
     if row.status == "conflicted":
         raise ValueError("conflicted evidence cannot be verified")
-    if row.expires_at is not None and row.expires_at <= datetime.now(timezone.utc):
+    if row.expires_at is not None and _aware_utc(row.expires_at) <= datetime.now(timezone.utc):
         row.status = "expired"
         db.flush()
         return serialize_evidence(row)
@@ -120,6 +126,7 @@ def verify_evidence(db: Session, evidence_id: int, verified_by: str = "local_res
 def evidence_as_of(db: Session, match_id: int, as_of: datetime) -> list[dict]:
     if as_of.tzinfo is None:
         raise ValueError("as_of must include a timezone")
+    as_of = _aware_utc(as_of)
     rows = db.scalars(select(MatchEvidence).where(
         MatchEvidence.match_id == match_id,
         MatchEvidence.status == "verified",
