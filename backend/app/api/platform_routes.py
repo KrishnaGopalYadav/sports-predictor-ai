@@ -401,3 +401,79 @@ def mark_notification_read(notification_id:int,db:Session=Depends(get_db)):
     if row is None: raise HTTPException(404,detail="notification not found")
     row.read_at=datetime.now(timezone.utc); db.commit()
     return {"id":row.id,"read":True}
+
+
+@router.get("/providers/status")
+def provider_status(db: Session = Depends(get_db)):
+    """Report feed configuration and observed freshness without exposing credentials."""
+    now = datetime.now(timezone.utc)
+    providers = []
+    for sport in ("cricket", "football"):
+        prefix = sport.upper()
+        fixture_url = os.getenv(f"{prefix}_FIXTURE_FEED_URL", "").strip()
+        live_url = os.getenv(f"{prefix}_LIVE_FEED_URL_TEMPLATE", "").strip()
+        token_configured = bool(os.getenv(f"{prefix}_PROVIDER_TOKEN", "").strip())
+        provider_name = os.getenv(f"{prefix}_PROVIDER_NAME", f"{sport}_normalized_feed")
+        latest_fixture = (db.query(ProviderSync)
+            .filter_by(sport=sport, sync_type="fixtures", status="completed")
+            .order_by(ProviderSync.finished_at.desc()).first())
+        latest_live = (db.query(LiveMatchState)
+            .join(Match, Match.id == LiveMatchState.match_id)
+            .filter(Match.sport == Sport(sport))
+            .order_by(LiveMatchState.received_at.desc()).first())
+        fixture_age = None
+        if latest_fixture:
+            finished = latest_fixture.finished_at
+            if finished.tzinfo is None:
+                finished = finished.replace(tzinfo=timezone.utc)
+            fixture_age = max(0, int((now - finished).total_seconds()))
+        live_age = None
+        if latest_live:
+            received = latest_live.received_at
+            if received.tzinfo is None:
+                received = received.replace(tzinfo=timezone.utc)
+            live_age = max(0, int((now - received).total_seconds()))
+        providers.append({
+            "sport": sport,
+            "provider": provider_name,
+            "fixtures": {
+                "configured": bool(fixture_url),
+                "last_success_at": latest_fixture.finished_at if latest_fixture else None,
+                "age_seconds": fixture_age,
+                "status": ("fresh" if fixture_age is not None and fixture_age <= 86400
+                           else "stale" if fixture_age is not None
+                           else "configured_never_synced" if fixture_url else "not_configured"),
+                "last_records_seen": latest_fixture.records_seen if latest_fixture else 0,
+            },
+            "live": {
+                "configured": bool(live_url),
+                "token_configured": token_configured,
+                "last_event_received_at": latest_live.received_at if latest_live else None,
+                "age_seconds": live_age,
+                "status": ("fresh" if live_age is not None and live_age <= 300
+                           else "stale" if live_age is not None
+                           else "configured_no_active_feed_data" if live_url else "not_configured"),
+            },
+        })
+    research_url = os.getenv("RESEARCH_FEED_URL", "").strip()
+    latest_research = db.query(ResearchDocument).order_by(ResearchDocument.fetched_at.desc()).first()
+    research_at = latest_research.fetched_at if latest_research else None
+    research_age = None
+    if research_at:
+        if research_at.tzinfo is None:
+            research_at = research_at.replace(tzinfo=timezone.utc)
+        research_age = max(0, int((now - research_at).total_seconds()))
+    return {
+        "checked_at": now,
+        "providers": providers,
+        "research": {
+            "configured": bool(research_url),
+            "last_document_fetched_at": latest_research.fetched_at if latest_research else None,
+            "age_seconds": research_age,
+            "status": ("fresh" if research_age is not None and research_age <= 172800
+                       else "stale" if research_age is not None
+                       else "configured_no_documents" if research_url else "not_configured"),
+        },
+        "secrets_exposed": False,
+        "note": "Configuration and persisted-data freshness only; this endpoint does not probe or certify provider uptime.",
+    }
