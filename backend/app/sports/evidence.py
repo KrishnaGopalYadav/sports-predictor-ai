@@ -52,6 +52,8 @@ def ingest_evidence(db: Session, payload: dict) -> dict:
     observed_at = _timestamp(payload.get("observed_at"), "observed_at", required=True)
     published_at = _timestamp(payload.get("published_at"), "published_at")
     expires_at = _timestamp(payload.get("expires_at"), "expires_at")
+    if published_at is not None and published_at > observed_at:
+        raise ValueError("published_at cannot be later than observed_at")
     if expires_at is not None and expires_at <= observed_at:
         raise ValueError("expires_at must be later than observed_at")
     value_json = json.dumps(payload.get("value"), sort_keys=True, separators=(",", ":"), default=str)
@@ -108,7 +110,8 @@ def verify_evidence(db: Session, evidence_id: int, verified_by: str = "local_res
         raise ValueError("conflicted evidence cannot be verified")
     if row.expires_at is not None and row.expires_at <= datetime.now(timezone.utc):
         row.status = "expired"
-        raise ValueError("expired evidence cannot be verified")
+        db.flush()
+        return serialize_evidence(row)
     row.status = "verified"
     db.flush()
     return {**serialize_evidence(row), "verified_by": verified_by}
