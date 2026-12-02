@@ -155,7 +155,8 @@ def _chunks(text,size=900,overlap=120):
     return out
 
 def _embed(text):
-    url=os.getenv("OLLAMA_EMBEDDING_URL","http://localhost:11434/api/embed")
+    url=os.getenv("OLLAMA_EMBEDDING_URL","")
+    if not url: return None
     model=os.getenv("OLLAMA_EMBEDDING_MODEL","nomic-embed-text")
     try:
         req=urllib.request.Request(url,data=json.dumps({"model":model,"input":text}).encode(),headers={"Content-Type":"application/json"})
