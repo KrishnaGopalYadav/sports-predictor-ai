@@ -7,6 +7,7 @@ from app.models import Match,MatchStatus,Sport,Team,Prediction
 from app.sports import feature_models,model_registry  # noqa
 from app.sports.model_registry import ModelVersion
 from app.api.model_routes import generate_upcoming_predictions,upcoming_predictions
+from app.worker import refresh_upcoming_predictions
 
 class UpcomingPredictionTests(unittest.TestCase):
     def setUp(self):
@@ -30,6 +31,8 @@ class UpcomingPredictionTests(unittest.TestCase):
         second=generate_upcoming_predictions({"sport":"cricket","horizon_days":30},self.db)
         self.assertEqual(first["predictions_available"],1); self.assertEqual(first["predictions_created_or_refreshed"],1)
         self.assertEqual(second["predictions_created_or_refreshed"],0)
+        worker_result=refresh_upcoming_predictions(self.db,"cricket")
+        self.assertEqual(worker_result["predictions_available"],1)
         listed=upcoming_predictions("cricket",30,self.db)
         self.assertEqual(listed["items"][0]["prediction"]["model_version"],"test-champion-v1")
         self.assertEqual(self.db.query(Prediction).filter_by(match_id=match.id).count(),1)
