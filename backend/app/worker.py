@@ -23,6 +23,9 @@ def run_once():
             elif job.job_type=="post_match_evaluation":
                 from app.ml.post_match_learning import evaluate_completed_match
                 evaluate_completed_match(db,int(payload["match_id"]))
+            elif job.job_type=="model_training":
+                from app.ml.trained_models import train_candidate
+                train_candidate(db,str(payload["sport"]))
             else:
                 raise RuntimeError(f"{job.job_type} requires a configured provider/model handler; job was not silently marked complete")
             job.status,job.finished_at,job.last_error="completed",datetime.now(timezone.utc),None; db.commit()
