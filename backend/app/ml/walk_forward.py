@@ -74,13 +74,13 @@ def run_walk_forward_elo(db: Session, sport: str, k_factor: float = 20.0,
                 expected_home_score = probabilities["home"] + 0.5 * probabilities["draw"]
                 actual_home_score = 1.0 if actual == "home" else 0.5 if actual == "draw" else 0.0
             change = k_factor * (actual_home_score - expected_home_score)
-            pending_updates.append((home.id, away.id, home_rating + change, away_rating - change))
+            pending_updates.append((home.id, away.id, change))
             latest_source = match.scheduled_at
 
         # Apply outcomes only after all fixtures at this kickoff time were predicted.
-        for home_id, away_id, home_after, away_after in pending_updates:
-            ratings[home_id] = home_after
-            ratings[away_id] = away_after
+        for home_id, away_id, change in pending_updates:
+            ratings[home_id] = ratings.get(home_id, initial_rating) + change
+            ratings[away_id] = ratings.get(away_id, initial_rating) - change
 
     metrics = score_predictions(scored_rows, sport=sport)
     params = {
