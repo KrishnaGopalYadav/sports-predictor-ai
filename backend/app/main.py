@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from .config import settings
 from .database import Base, engine, get_db
 from . import models  # noqa: F401
-from .sports import learning_models, feature_models, backtest_models  # noqa: F401
+from .sports import learning_models, feature_models, backtest_models, evidence_models  # noqa: F401
 from .sports.registry import build_default_registry
 from .api.routes import router as api_router
 
