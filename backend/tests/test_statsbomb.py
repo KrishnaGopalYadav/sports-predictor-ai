@@ -3,7 +3,7 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.models import Match, Sport, Team
+from app.models import Match, MatchEvent, Sport, Team
 from app.sports.models import ExternalIdentity, FootballMatchStat, FootballPlayerMatchStat
 from app.ingestion.statsbomb import normalize_match, persist_match
 
@@ -52,7 +52,7 @@ class StatsBombPersistenceTests(unittest.TestCase):
                 {"type": {"name": "Shot"}, "player": {"id": 9001, "name": "Forward"},
                  "team": {"id": 10, "name": "Home FC"},
                  "shot": {"outcome": {"name": "Goal"}}},
-                {"type": {"name": "Pass"}, "player": {"id": 9002, "name": "Midfielder"},
+                {"id": "event-2", "type": {"name": "Pass"}, "player": {"id": 9002, "name": "Midfielder"},
                  "team": {"id": 20, "name": "Away FC"}, "pass": {}},
             ],
         )
@@ -70,6 +70,9 @@ class StatsBombPersistenceTests(unittest.TestCase):
         self.assertEqual(self.db.scalar(select(func.count()).select_from(FootballMatchStat)), 1)
         self.assertEqual(self.db.scalar(select(func.count()).select_from(FootballPlayerMatchStat)), 2)
         self.assertEqual(self.db.scalar(select(func.count()).select_from(ExternalIdentity)), 3)
+        self.assertEqual(self.db.scalar(select(func.count()).select_from(MatchEvent)), 2)
+        match_stats = self.db.scalar(select(FootballMatchStat))
+        self.assertAlmostEqual(match_stats.home_xg, 0.42)
 
     def test_reingestion_is_idempotent(self):
         self.assertTrue(persist_match(self.db, self.item))
