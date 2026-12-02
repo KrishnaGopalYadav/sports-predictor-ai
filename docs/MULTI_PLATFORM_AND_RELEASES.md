@@ -50,6 +50,7 @@ Tauri's updater distributes signed update bundles and a signed update manifest. 
 ## Required repository / hosting configuration
 
 ### GitHub Actions variables
+- `ENABLE_PRODUCTION_DEPLOY=true`: explicitly enable the Vercel production deployment workflow after Vercel and API hosting are configured. It remains disabled by default.
 - `API_BASE_URL`: public HTTPS FastAPI base URL, e.g. `https://api.example.com`.
 - `WEB_DEPLOY_PROVIDER`: chosen web deployment provider (currently Vercel workflow template).
 - `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`: Vercel project identifiers (secrets if preferred).
