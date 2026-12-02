@@ -125,3 +125,37 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate Compose configuration
         run: docker compose config --quiet
+
+
+  platform-config-validation:
+    name: Validate mobile and desktop app configuration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint GitHub Actions workflows
+        uses: rhysd/actionlint@v1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Validate platform configuration files
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          for name in ("frontend/capacitor.config.ts", "src-tauri/tauri.conf.json", "src-tauri/capabilities/default.json", "frontend/public/manifest.json"):
+              path = Path(name)
+              assert path.exists(), f"missing {name}"
+          json.loads(Path("src-tauri/tauri.conf.json").read_text())
+          json.loads(Path("src-tauri/capabilities/default.json").read_text())
+          json.loads(Path("frontend/public/manifest.json").read_text())
+          PY
+      - name: Validate Capacitor Android project generation
+        working-directory: frontend
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+          npx cap add android
+          npx cap sync android
+      - name: Validate desktop icon generation
+        working-directory: frontend
+        run: npx tauri icon public/icon.svg --output ../src-tauri/icons
