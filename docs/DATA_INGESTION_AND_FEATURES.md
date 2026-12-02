@@ -74,3 +74,15 @@ curl http://localhost:8000/api/v1/backtests/1
 ```
 
 This is a chronological Elo replay baseline, not a trained machine-learning model. Feature-based model training, calibration and champion promotion remain separate gates.
+
+## Real post-match evaluation
+
+After a match is marked completed and its pre-match prediction rows have been persisted, evaluate the frozen probabilities:
+
+```bash
+curl -X POST http://localhost:8000/api/v1/matches/123/evaluate
+```
+
+The endpoint maps the actual result to the sport's outcome classes, calculates Log Loss and Brier score for each unevaluated prediction, stores the metrics without changing the original probabilities, and records a `dataset_kind=real` learning event. Synthetic lifecycle simulations remain separately labelled and are never included in this real-data evaluation path.
+
+This records outcome feedback; it does not automatically retrain or promote a model. Retraining and promotion remain governed by separate sample-size, leakage, calibration and champion/challenger checks.
