@@ -30,11 +30,11 @@ def player_forecast(sport: str, role: str, expected_minutes: float = 90,
         metric = "runs" if role.lower() in {"batter", "batting"} else "wickets"
         if metric == "runs":
             # recent_rate is expected runs per full innings; a Poisson proxy is deliberately conservative.
-            mean = max(0.05, mean)
+            mean = max(0.05, mean) if exposure > 0 else 0.0
     else:
         thresholds = [1, 2, 3]
         metric = "goals"
-        mean = max(0.01, mean)
+        mean = max(0.01, mean) if exposure > 0 else 0.0
     return {
         "sport": sport, "role": role, "metric": metric, "expected_value": round(mean, 4),
         "threshold_probabilities": {str(t): round(_poisson_tail_at_least(t, mean), 6) for t in thresholds},
