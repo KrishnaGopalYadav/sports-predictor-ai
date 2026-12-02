@@ -11,7 +11,8 @@ export default function Home() {
   const [homeRating, setHomeRating] = useState("1550");
   const [awayRating, setAwayRating] = useState("1500");
   const [baseline, setBaseline] = useState(null);
-  const [player, setPlayer] = useState(null);\n  const [availability, setAvailability] = useState("1");
+  const [player, setPlayer] = useState(null);
+  const [availability, setAvailability] = useState("1");
   const [simulation, setSimulation] = useState(null);
   const [overview, setOverview] = useState(null);
   const [events, setEvents] = useState([]);
