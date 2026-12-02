@@ -108,6 +108,7 @@ def ingest_live_events(match_id:int,payload:dict,x_ingestion_token:str|None=Head
         if not isinstance(update,dict): raise HTTPException(422,detail="event state must be an object")
         db.add(LiveEvent(match_id=match_id,provider=provider,external_event_id=external,sequence_no=item.get("sequence_no"),
             event_type=str(item.get("event_type","state_update")),occurred_at=occurred,payload=json.dumps(update,sort_keys=True),received_at=now))
+        db.flush()
         inserted+=1
         if occurred < last: older+=1; continue
         state.update(update); last=occurred
@@ -200,7 +201,9 @@ def search_research(payload:dict,db:Session=Depends(get_db)):
     if sport: rows=rows.filter(ResearchDocument.sport==sport)
     scored=[]; qwords=set(_tokens(query))
     for chunk,doc in rows.limit(3000).all():
-        if doc.published_at and doc.published_at>cutoff: continue
+        published=doc.published_at
+        if published and published.tzinfo is None: published=published.replace(tzinfo=timezone.utc)
+        if published and published>cutoff: continue
         score=0.0; mode="lexical"
         if qvec is not None and chunk.embedding_json:
             vec=json.loads(chunk.embedding_json)
