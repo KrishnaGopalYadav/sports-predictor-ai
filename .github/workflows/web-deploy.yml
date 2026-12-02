@@ -17,6 +17,7 @@ concurrency:
 
 jobs:
   deploy:
+    if: vars.ENABLE_PRODUCTION_DEPLOY == 'true'
     runs-on: ubuntu-latest
     environment: production
     steps:
