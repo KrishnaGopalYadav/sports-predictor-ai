@@ -12,10 +12,6 @@ match_status_enum = sa.Enum("scheduled", "live", "completed", "cancelled", name=
 
 
 def upgrade():
-    bind = op.get_bind()
-    sport_enum.create(bind, checkfirst=True)
-    match_status_enum.create(bind, checkfirst=True)
-
     op.create_table(
         "teams",
         sa.Column("id", sa.Integer(), primary_key=True),
