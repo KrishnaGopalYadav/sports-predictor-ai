@@ -33,7 +33,7 @@ def _result_for_team(match: Match, team_id: int, team_name: str, opponent_name: 
     return "unknown"
 
 
-def _team_features(db: Session, team: Team, matches: list[Match], lookback: int) -> tuple[dict, list[int]]:
+def _team_features(db: Session, team: Team, matches: list[Match], lookback: int, as_of: datetime) -> tuple[dict, list[int]]:
     selected = [m for m in matches if team.id in (m.home_team_id, m.away_team_id)]
     selected.sort(key=lambda m: m.scheduled_at, reverse=True)
     selected = selected[:lookback]
@@ -79,7 +79,7 @@ def _team_features(db: Session, team: Team, matches: list[Match], lookback: int)
         "losses": losses,
         "win_rate": round(wins / total, 6) if total else None,
         "recent_form": list(reversed(form)),
-        "days_since_last_match": max(0, (matches[0].scheduled_at - latest).days) if latest and matches else None,
+        "days_since_last_match": max(0, (as_of - latest).days) if latest else None,
         "average_scored": round(mean(scored), 4) if scored else None,
         "average_conceded": round(mean(conceded), 4) if conceded else None,
     }, source_ids)
@@ -107,10 +107,10 @@ def build_match_features(db: Session, match_id: int, lookback: int = 5) -> dict:
         ),
     ).order_by(Match.scheduled_at.desc())).all()
 
-    home_features, home_sources = _team_features(db, home, prior_matches, lookback)
-    away_features, away_sources = _team_features(db, away, prior_matches, lookback)
+    home_features, home_sources = _team_features(db, home, prior_matches, lookback, target.scheduled_at)
+    away_features, away_sources = _team_features(db, away, prior_matches, lookback, target.scheduled_at)
     source_ids = sorted(set(home_sources + away_sources))
-    source_cutoff = max((m.scheduled_at for m in prior_matches), default=None)
+    source_by_id = {m.id: m.scheduled_at for m in prior_matches}\n    source_cutoff = max((source_by_id[mid] for mid in source_ids), default=None)
     features = {
         "feature_set_version": FEATURE_SET_VERSION,
         "sport": target.sport.value,
