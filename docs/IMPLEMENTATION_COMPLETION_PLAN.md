@@ -86,3 +86,10 @@ GET /api/v1/models lists candidates and champions. POST /api/v1/models/{id}/prom
 - The worker refreshes future predictions on a configurable interval and after new match completion. Existing predictions are not duplicated if the champion and feature snapshot have not changed.
 - POST /api/v1/matches/{match_id}/results accepts normalized final cricket innings/batting/bowling data or football match/player statistics. The same result_data object can be included in a completed fixture sync.
 - Completed scorecards are persisted into structured sport-specific tables, so team-form features and historical player forecasts can use the verified result in subsequent matches. The feature builder enforces the target match's strict historical cutoff.
+
+
+## Local Compose operation
+
+Docker Compose now includes a dedicated worker service alongside PostgreSQL, API and frontend. The worker reads the normalized feed URLs/tokens and polling intervals from environment variables, writes fixtures/live events/final scorecards to the same PostgreSQL database, refreshes future predictions and runs queued post-match/model jobs. Start the local stack with docker compose up --build; with no provider URLs configured, it will log that feeds are unconfigured and will not synthesize matches.
+
+The fixture calendar's prediction view is backed by GET /api/v1/matches/upcoming/predictions. Use POST /api/v1/predictions/generate-upcoming to generate or refresh future predictions immediately after promoting a champion.

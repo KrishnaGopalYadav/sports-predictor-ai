@@ -37,6 +37,40 @@ services:
       start_period: 15s
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 
+
+  worker:
+    build:
+      context: ./backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://sports:sports_local_dev@postgres:5432/sports_predictor
+      APP_ENV: local
+      INGESTION_API_TOKEN: ${INGESTION_API_TOKEN:-}
+      CRICKET_FIXTURE_FEED_URL: ${CRICKET_FIXTURE_FEED_URL:-}
+      FOOTBALL_FIXTURE_FEED_URL: ${FOOTBALL_FIXTURE_FEED_URL:-}
+      CRICKET_LIVE_FEED_URL_TEMPLATE: ${CRICKET_LIVE_FEED_URL_TEMPLATE:-}
+      FOOTBALL_LIVE_FEED_URL_TEMPLATE: ${FOOTBALL_LIVE_FEED_URL_TEMPLATE:-}
+      CRICKET_PROVIDER_NAME: ${CRICKET_PROVIDER_NAME:-cricket_feed}
+      FOOTBALL_PROVIDER_NAME: ${FOOTBALL_PROVIDER_NAME:-football_feed}
+      CRICKET_PROVIDER_TOKEN: ${CRICKET_PROVIDER_TOKEN:-}
+      FOOTBALL_PROVIDER_TOKEN: ${FOOTBALL_PROVIDER_TOKEN:-}
+      RESEARCH_FEED_URL: ${RESEARCH_FEED_URL:-}
+      RESEARCH_PROVIDER_TOKEN: ${RESEARCH_PROVIDER_TOKEN:-}
+      OLLAMA_EMBEDDING_URL: ${OLLAMA_EMBEDDING_URL:-}
+      OLLAMA_EMBEDDING_MODEL: ${OLLAMA_EMBEDDING_MODEL:-nomic-embed-text}
+      OLLAMA_CHAT_URL: ${OLLAMA_CHAT_URL:-}
+      OLLAMA_CHAT_MODEL: ${OLLAMA_CHAT_MODEL:-qwen2.5:3b}
+      FIXTURE_POLL_SECONDS: ${FIXTURE_POLL_SECONDS:-900}
+      LIVE_POLL_SECONDS: ${LIVE_POLL_SECONDS:-15}
+      RESEARCH_POLL_SECONDS: ${RESEARCH_POLL_SECONDS:-3600}
+      PREDICTION_REFRESH_SECONDS: ${PREDICTION_REFRESH_SECONDS:-21600}
+    volumes:
+      - ./backend:/app
+      - ./data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: python -m app.worker
+
   frontend:
     build:
       context: ./frontend
