@@ -40,6 +40,12 @@ jobs:
           npm install --no-audit --no-fund
           npm version "${{ steps.version.outputs.version }}" --no-git-tag-version
           npm run build
+      - name: Set up Java for Android
+        if: matrix.platform == 'android'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
       - name: Generate Android native project
         if: matrix.platform == 'android'
         working-directory: frontend
@@ -48,13 +54,13 @@ jobs:
           npx cap sync android
       - name: Configure Android signing
         if: matrix.platform == 'android'
-        working-directory: frontend
+        working-directory: frontend/android
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: bash ../scripts/configure-android-signing.sh
+        run: bash ../../scripts/configure-android-signing.sh
       - name: Build signed Android release bundle
         if: matrix.platform == 'android'
         working-directory: frontend/android
@@ -137,6 +143,11 @@ jobs:
       - name: Generate desktop icons
         working-directory: frontend
         run: npx tauri icon public/icon.svg --output ../src-tauri/icons
+      - name: Install Linux desktop build dependencies
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential curl wget file libssl-dev libayatana-appindicator3-dev librsvg2-dev libwebkit2gtk-4.1-dev
       - name: Build signed desktop installers and updater artifacts
         uses: tauri-apps/tauri-action@v0
         env:
