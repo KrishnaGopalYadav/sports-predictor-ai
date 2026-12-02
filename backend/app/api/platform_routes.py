@@ -52,7 +52,7 @@ def sync_fixtures(payload: dict, x_ingestion_token: str | None = Header(default=
         match = db.query(Match).filter_by(sport=sport,external_id=f"{provider}:{external}").first()
         if match is None:
             match = Match(sport=sport,external_id=f"{provider}:{external}",home_team_id=home.id,away_team_id=away.id,scheduled_at=scheduled,status=MatchStatus.scheduled)
-            db.add(match); created += 1
+            db.add(match); db.flush(); created += 1
         else: updated += 1
         match.home_team_id, match.away_team_id, match.scheduled_at = home.id, away.id, scheduled
         match.competition_id, match.raw_payload = competition.id if competition else None, json.dumps(item,sort_keys=True)
@@ -135,7 +135,7 @@ def get_live_match(match_id:int,db:Session=Depends(get_db)):
     if match is None: raise HTTPException(404,detail="match not found")
     row=db.get(LiveMatchState,match_id)
     if row is None: return {"match_id":match_id,"available":False,"reason":"no_live_state"}
-    age=max(0,(datetime.now(timezone.utc)-row.received_at).total_seconds()); fresh=age<=row.stale_after_seconds
+    received=row.received_at if row.received_at.tzinfo else row.received_at.replace(tzinfo=timezone.utc)\n    age=max(0,(datetime.now(timezone.utc)-received).total_seconds()); fresh=age<=row.stale_after_seconds
     latest=db.query(LivePredictionSnapshot).filter_by(match_id=match_id).order_by(LivePredictionSnapshot.created_at.desc()).first()
     return {"match_id":match_id,"available":True,"fresh":fresh,"age_seconds":age,"state_version":row.state_version,
         "event_time":row.event_time,"state":json.loads(row.state),
