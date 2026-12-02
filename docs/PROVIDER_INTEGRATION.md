@@ -1,0 +1,95 @@
+# Sports data provider integration
+
+The worker deliberately consumes a **normalized internal contract**. It does not assume that a vendor's JSON response matches this schema. A vendor-specific adapter must map the licensed provider response into these shapes before the worker ingests it.
+
+## Configuration
+
+Copy the relevant values into the local untracked `.env` file (never commit real tokens):
+
+```dotenv
+INGESTION_API_TOKEN=generate-a-long-random-local-secret
+CRICKET_PROVIDER_NAME=your_cricket_provider
+CRICKET_PROVIDER_TOKEN=
+CRICKET_FIXTURE_FEED_URL=
+CRICKET_LIVE_FEED_URL_TEMPLATE=
+FOOTBALL_PROVIDER_NAME=your_football_provider
+FOOTBALL_PROVIDER_TOKEN=
+FOOTBALL_FIXTURE_FEED_URL=
+FOOTBALL_LIVE_FEED_URL_TEMPLATE=
+RESEARCH_FEED_URL=
+RESEARCH_PROVIDER_TOKEN=
+FIXTURE_POLL_SECONDS=900
+LIVE_POLL_SECONDS=15
+RESEARCH_POLL_SECONDS=3600
+PREDICTION_REFRESH_SECONDS=21600
+```
+
+The feed URLs must be reachable from the worker container. Tokens are sent as HTTP Bearer credentials. Never put tokens in URLs, fixture payloads, source URLs, logs, screenshots or Git. The Operations page's provider diagnostics intentionally reports only whether a token is configured.
+
+## Fixture feed contract
+
+A fixture URL returns an object with a `fixtures` array:
+
+```json
+{
+  "fixtures": [
+    {
+      "external_id": "provider-stable-fixture-id",
+      "scheduled_at": "2026-12-20T14:00:00Z",
+      "home_team": "Home team",
+      "away_team": "Away team",
+      "competition": "Competition name",
+      "season": "2026",
+      "status": "scheduled"
+    }
+  ]
+}
+```
+
+Allowed statuses are the application's `MatchStatus` values. Use a stable provider fixture ID. Provider identity is namespaced in storage, so the same external ID from two providers does not collide. A provider adapter must normalize team names/IDs consistently and must not map a postponed/cancelled fixture to a completed match.
+
+## Live feed contract
+
+The live URL template substitutes `{match_id}` (internal ID) and `{external_id}` (namespaced provider fixture ID). The response contains an ordered `events` array:
+
+```json
+{
+  "stale_after_seconds": 45,
+  "events": [
+    {
+      "external_event_id": "provider-stable-event-id",
+      "sequence_no": 123,
+      "occurred_at": "2026-12-20T14:31:05Z",
+      "event_type": "score_update",
+      "state": {
+        "home_score": 1,
+        "away_score": 0,
+        "minute": 32
+      }
+    }
+  ]
+}
+```
+
+For cricket, the state used by the experimental chase estimator requires `runs`, `wickets`, `balls_remaining`, `target` and `batting_team` (`home` or `away`). For football, it requires `home_score`, `away_score` and `minute`. Events are immutable and deduplicated by match/provider/event ID. Out-of-order events are retained for audit but must not overwrite a newer materialized state.
+
+## Research feed contract
+
+The research feed returns `documents[]`, each with `sport`, `title`, `source_name`, `source_url`, optional ISO-8601 `published_at`, and `content` (at least 40 characters). Only ingest sources whose terms permit automated retrieval, storage, embedding and derived use. Preserve the original publication timestamp and source URL. Do not treat social posts or unverified rumours as confirmed player availability.
+
+## Provider selection and go-live checklist
+
+Before enabling a provider, record its supported competitions, historical depth, fixture coverage, live event latency, lineup/injury coverage, rate limits, attribution requirements, storage/redistribution rights, derived-data/model-training rights, retention limits, uptime commitments and commercial cost. A free API tier is not automatically licensed for a public commercial product.
+
+The `GET /api/v1/providers/status` endpoint and Operations page report configuration plus the age of the latest persisted fixture sync/live event/research document. They do **not** actively probe vendor uptime or certify that a feed is complete. A feed marked configured is not necessarily operational.
+
+No vendor has been selected or activated by this change. Once a vendor is selected, implement and test a dedicated adapter, contract fixtures, rate-limit handling, retry/backoff, pagination, correction/cancellation reconciliation and provider-specific authentication. Keep normalized storage independent of vendor schemas.
+
+## Safety and prediction-time rules
+
+- Keep `APP_ENV=local` for local development. Production must set a non-empty `INGESTION_API_TOKEN` and a unique strong secret.
+- Never infer a match, score, lineup or injury update when the provider is unavailable.
+- Retain provider event timestamps and ingestion timestamps separately.
+- Predictions must use only facts published/received by their `as_of` cutoff.
+- Final results enter historical training features only after verification and match completion.
+- In-play estimates remain labelled experimental until calibrated on chronological held-out live snapshots.
