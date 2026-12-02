@@ -5,6 +5,16 @@ from sqlalchemy import select
 from app.database import SessionLocal
 from app.sports.platform_models import BackgroundJob, UserNotification
 
+def poll_research(db):
+    from app.api.platform_routes import add_research_document
+    url=os.getenv("RESEARCH_FEED_URL","")
+    if not url: raise RuntimeError("set RESEARCH_FEED_URL to a permitted normalized research feed")
+    token=os.getenv("RESEARCH_PROVIDER_TOKEN","")
+    data=_fetch_json(url,token); results=[]
+    for document in data.get("documents",[]):
+        results.append(add_research_document(document,db))
+    return {"documents_received":len(results)}
+
 def run_once():
     db=SessionLocal()
     try:

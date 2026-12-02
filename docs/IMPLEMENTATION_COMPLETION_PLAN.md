@@ -39,3 +39,24 @@ POST /api/v1/jobs queues supported job types; GET /api/v1/jobs lists them. Run p
 - Add monitoring, security review, backup/restore drills and full private 2–3 month validation.
 
 Keep production deployment gates disabled. Never fabricate fixtures, claim uncalibrated forecasts as reliable, or use information published after a prediction cutoff.
+
+
+## Configurable normalized provider polling
+
+The worker now polls configured normalized JSON feeds. This is a provider adapter boundary, not a hard-coded integration with a specific commercial data vendor.
+
+- CRICKET_FIXTURE_FEED_URL and FOOTBALL_FIXTURE_FEED_URL return JSON with a fixtures array matching the fixture sync contract.
+- CRICKET_LIVE_FEED_URL_TEMPLATE and FOOTBALL_LIVE_FEED_URL_TEMPLATE accept the {match_id} placeholder and return an events array matching the live event contract.
+- CRICKET_PROVIDER_NAME / FOOTBALL_PROVIDER_NAME and CRICKET_PROVIDER_TOKEN / FOOTBALL_PROVIDER_TOKEN identify/authenticate the corresponding feeds.
+- RESEARCH_FEED_URL returns a documents array matching the research document ingestion contract; RESEARCH_PROVIDER_TOKEN authenticates it.
+- INGESTION_API_TOKEN protects the internal ingestion endpoints.
+- FIXTURE_POLL_SECONDS defaults to 900, LIVE_POLL_SECONDS to 15, and RESEARCH_POLL_SECONDS to 3600.
+- Start a separate worker process with python -m app.worker.
+
+A vendor-specific adapter must still map that vendor's real API schema, pagination, rate limits, correction events, coverage and licensing terms to these normalized contracts. Until the feed URLs and tokens are configured, the worker logs that the feed is not configured and does not invent data.
+
+## Trained pre-match team-form candidate
+
+A dependency-free chronological softmax candidate trainer is available through POST /api/v1/models/train. It builds time-aware team-form feature snapshots from completed historical matches, uses an 80/20 chronological train/holdout split, and persists candidate coefficients, feature normalization, holdout fixture IDs, log loss and Brier score. Supported results include home/away/draw and provider winner team names.
+
+GET /api/v1/models lists candidates and champions. POST /api/v1/models/{id}/promote is explicit; if a champion exists, the candidate must be evaluated on exactly the same holdout fixture IDs and improve both log loss and Brier score. POST /api/v1/matches/{id}/predict-trained uses only the promoted champion. Training is a small interpretable team-form baseline, not a sophisticated final model; player-specific trained models, probability calibration, subgroup validation and larger feature sets remain outstanding.
