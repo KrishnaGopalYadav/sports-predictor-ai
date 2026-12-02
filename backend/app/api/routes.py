@@ -272,3 +272,24 @@ def list_match_evidence(match_id: int, as_of: datetime | None = None,
         }
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+
+
+# Real post-match outcomes are evaluated against frozen pre-match probabilities.
+from app.ml.post_match_learning import evaluate_completed_match
+
+
+@router.post("/matches/{match_id}/evaluate")
+def evaluate_match_after_result(match_id: int, db: Session = Depends(get_db)):
+    try:
+        result = evaluate_completed_match(db, match_id)
+        db.commit()
+        return result
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception:
+        db.rollback()
+        raise
