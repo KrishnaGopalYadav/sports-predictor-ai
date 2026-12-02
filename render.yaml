@@ -1,0 +1,34 @@
+databases:
+  - name: sports-predictor-db
+    databaseName: sports_predictor
+    user: sports_predictor
+    plan: basic-256mb
+
+services:
+  - type: web
+    name: sports-predictor-api
+    runtime: docker
+    plan: starter
+    dockerContext: ./backend
+    dockerfilePath: ./backend/Dockerfile
+    healthCheckPath: /health
+    preDeployCommand: alembic upgrade head
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: sports-predictor-db
+          property: connectionString
+      - key: APP_ENV
+        value: production
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: RELEASE_VERSION
+        value: 0.1.0
+      - key: MINIMUM_MOBILE_VERSION
+        value: 0.1.0
+      - key: ANDROID_STORE_URL
+        sync: false
+      - key: IOS_STORE_URL
+        sync: false
+      - key: RELEASE_NOTES_URL
+        sync: false
