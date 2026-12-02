@@ -307,3 +307,124 @@ def app_release_metadata():
         "iosStoreUrl": settings.ios_store_url,
         "releaseNotesUrl": settings.release_notes_url,
     }
+
+
+# Fixture calendar: all persisted matches, with a dedicated upcoming schedule view.
+# Provider ingestion is deliberately separate; these endpoints never fabricate fixtures.
+from sqlalchemy import and_, or_, select
+from app.models import Competition, Team, Sport, MatchStatus
+
+
+def _match_calendar_row(db: Session, match: Match) -> dict:
+    home = db.get(Team, match.home_team_id)
+    away = db.get(Team, match.away_team_id)
+    competition = db.get(Competition, match.competition_id) if match.competition_id else None
+    return {
+        "id": match.id,
+        "sport": match.sport.value,
+        "external_id": match.external_id,
+        "scheduled_at": match.scheduled_at,
+        "status": match.status.value,
+        "home_team": {"id": home.id, "name": home.name} if home else None,
+        "away_team": {"id": away.id, "name": away.name} if away else None,
+        "competition": ({"id": competition.id, "name": competition.name,
+                         "season": competition.season} if competition else None),
+        "result": match.result if match.status == MatchStatus.completed else None,
+    }
+
+
+@router.get("/matches")
+def list_matches(
+    sport: str | None = None,
+    status: str | None = None,
+    from_at: datetime | None = None,
+    to_at: datetime | None = None,
+    competition_id: int | None = None,
+    page: int = 1,
+    page_size: int = 50,
+    db: Session = Depends(get_db),
+):
+    """Paginated match calendar over real persisted fixtures/results."""
+    if page < 1 or not 1 <= page_size <= 200:
+        raise HTTPException(status_code=422, detail="page must be >= 1 and page_size 1..200")
+    if sport is not None and sport not in {"cricket", "football"}:
+        raise HTTPException(status_code=422, detail="sport must be cricket or football")
+    valid_statuses = {item.value for item in MatchStatus}
+    if status is not None and status not in valid_statuses:
+        raise HTTPException(status_code=422, detail="invalid match status")
+    if from_at is not None and from_at.tzinfo is None:
+        raise HTTPException(status_code=422, detail="from_at must include a timezone")
+    if to_at is not None and to_at.tzinfo is None:
+        raise HTTPException(status_code=422, detail="to_at must include a timezone")
+    if from_at and to_at and from_at > to_at:
+        raise HTTPException(status_code=422, detail="from_at must not be later than to_at")
+
+    query = select(Match)
+    if sport:
+        query = query.where(Match.sport == Sport(sport))
+    if status:
+        query = query.where(Match.status == MatchStatus(status))
+    if from_at:
+        query = query.where(Match.scheduled_at >= from_at)
+    if to_at:
+        query = query.where(Match.scheduled_at <= to_at)
+    if competition_id is not None:
+        query = query.where(Match.competition_id == competition_id)
+
+    from sqlalchemy import func
+    total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows = db.scalars(query.order_by(Match.scheduled_at.asc(), Match.id.asc())
+                      .offset((page - 1) * page_size).limit(page_size)).all()
+    return {
+        "items": [_match_calendar_row(db, row) for row in rows],
+        "page": page, "page_size": page_size, "total": total,
+        "pages": (total + page_size - 1) // page_size,
+        "source": "persisted_database",
+    }
+
+
+@router.get("/matches/upcoming")
+def list_upcoming_matches(
+    sport: str | None = None,
+    from_at: datetime | None = None,
+    to_at: datetime | None = None,
+    competition_id: int | None = None,
+    page: int = 1,
+    page_size: int = 50,
+    db: Session = Depends(get_db),
+):
+    """Upcoming scheduled fixtures; excludes live, completed and cancelled matches."""
+    if page < 1 or not 1 <= page_size <= 200:
+        raise HTTPException(status_code=422, detail="page must be >= 1 and page_size 1..200")
+    if sport is not None and sport not in {"cricket", "football"}:
+        raise HTTPException(status_code=422, detail="sport must be cricket or football")
+    if from_at is not None and from_at.tzinfo is None:
+        raise HTTPException(status_code=422, detail="from_at must include a timezone")
+    if to_at is not None and to_at.tzinfo is None:
+        raise HTTPException(status_code=422, detail="to_at must include a timezone")
+    if from_at and to_at and from_at > to_at:
+        raise HTTPException(status_code=422, detail="from_at must not be later than to_at")
+
+    now = datetime.now(timezone.utc)
+    query = select(Match).where(
+        Match.status == MatchStatus.scheduled,
+        Match.scheduled_at >= (from_at or now),
+    )
+    if sport:
+        query = query.where(Match.sport == Sport(sport))
+    if to_at:
+        query = query.where(Match.scheduled_at <= to_at)
+    if competition_id is not None:
+        query = query.where(Match.competition_id == competition_id)
+
+    from sqlalchemy import func
+    total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows = db.scalars(query.order_by(Match.scheduled_at.asc(), Match.id.asc())
+                      .offset((page - 1) * page_size).limit(page_size)).all()
+    return {
+        "items": [_match_calendar_row(db, row) for row in rows],
+        "page": page, "page_size": page_size, "total": total,
+        "pages": (total + page_size - 1) // page_size,
+        "source": "persisted_database",
+        "note": "This endpoint lists fixtures already ingested; it does not itself fetch a provider schedule.",
+    }
