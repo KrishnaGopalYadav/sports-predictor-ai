@@ -46,11 +46,11 @@ class CricsheetNormalizationTests(unittest.TestCase):
         self.assertEqual(item["players"], ["A Batter", "B Bowler"])
         self.assertEqual(validate_match(item), [])
 
-    def test_rejects_non_t20_format(self):
+    def test_rejects_unsupported_format(self):
         payload = dict(self.payload)
-        payload["info"] = dict(self.payload["info"], match_type="ODI")
+        payload["info"] = dict(self.payload["info"], match_type="The Hundred")
         item = normalize_match("match-odi.json", payload)
-        self.assertIn("not_t20", validate_match(item))
+        self.assertIn("unsupported_match_format", validate_match(item))
 
     def test_rejects_match_without_deliveries(self):
         payload = dict(self.payload, innings=[])

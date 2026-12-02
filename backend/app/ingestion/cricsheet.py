@@ -63,7 +63,7 @@ def validate_match(item: dict[str, Any]) -> list[str]:
     if len(item.get("teams", [])) != 2: issues.append("team_count_not_two")
     if item.get("winner") and item["winner"] not in item.get("teams", []): issues.append("winner_not_in_teams")
     if item.get("delivery_count", 0) <= 0: issues.append("no_deliveries")
-    if item.get("format", "").upper() != "T20": issues.append("not_t20")
+    if item.get("format", "").upper() not in {"T20", "ODI", "TEST"}: issues.append("unsupported_match_format")
     return issues
 
 def get_or_create_team(db: Session, name: str) -> Team:
