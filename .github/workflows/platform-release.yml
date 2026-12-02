@@ -185,3 +185,70 @@ jobs:
           files: |
             release-artifacts/android-aab-unsigned/*.aab
             release-artifacts/ios-simulator-build/*.zip
+
+
+  ios-appstore-build:
+    name: Build signed iOS App Store archive
+    if: vars.ENABLE_IOS_STORE_BUILD == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Resolve release version
+        id: version
+        run: echo "version=\${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - name: Build web assets and generate iOS project
+        working-directory: frontend
+        env:
+          NEXT_PUBLIC_API_BASE_URL: \${{ vars.API_BASE_URL }}
+        run: |
+          npm install --no-audit --no-fund
+          npm version "\${{ steps.version.outputs.version }}" --no-git-tag-version
+          npm run build
+          npx cap add ios
+          npx cap sync ios
+      - name: Install Apple signing certificate and profile
+        env:
+          IOS_CERTIFICATE_BASE64: \${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: \${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          IOS_PROFILE_BASE64: \${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          KEYCHAIN_PASSWORD: \${{ secrets.IOS_KEYCHAIN_PASSWORD }}
+        run: |
+          test -n "$IOS_CERTIFICATE_BASE64"
+          test -n "$IOS_PROFILE_BASE64"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
+          security set-keychain-settings -lut 21600 build.keychain
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
+          echo "$IOS_CERTIFICATE_BASE64" | base64 --decode > distribution.p12
+          security import distribution.p12 -k build.keychain -P "$IOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" build.keychain
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          echo "$IOS_PROFILE_BASE64" | base64 --decode > profile.mobileprovision
+          cp profile.mobileprovision "$HOME/Library/MobileDevice/Provisioning Profiles/sports-predictor.mobileprovision"
+      - name: Archive and export signed IPA
+        working-directory: frontend/ios/App
+        env:
+          APPLE_TEAM_ID: \${{ secrets.APPLE_TEAM_ID }}
+          IOS_PROFILE_NAME: \${{ secrets.IOS_PROVISIONING_PROFILE_NAME }}
+        run: |
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -destination 'generic/platform=iOS' -archivePath build/SportsPredictor.xcarchive archive CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_IDENTITY="Apple Distribution" PROVISIONING_PROFILE_SPECIFIER="$IOS_PROFILE_NAME"
+          cat > ExportOptions.plist <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>teamID</key><string>$APPLE_TEAM_ID</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>provisioningProfiles</key><dict>
+              <key>ai.sportspredictor.app</key><string>$IOS_PROFILE_NAME</string>
+            </dict>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath build/SportsPredictor.xcarchive -exportPath build/export -exportOptionsPlist ExportOptions.plist
+      - name: Upload signed IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-appstore-ipa
+          path: frontend/ios/App/build/export/*.ipa
