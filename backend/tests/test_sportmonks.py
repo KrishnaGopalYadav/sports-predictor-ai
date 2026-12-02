@@ -75,6 +75,20 @@ class SportmonksClientTests(unittest.TestCase):
         self.assertTrue(all(url.count("api_token=") == 1 for url in urls))
         self.assertNotIn("secret-token", repr(rows))
 
+    def test_supports_legacy_total_pages_pagination(self):
+        payloads = [
+            {"data": [{"id": 1}], "meta": {"pagination": {"current_page": 1, "total_pages": 2}}},
+            {"data": [{"id": 2}], "meta": {"pagination": {"current_page": 2, "total_pages": 2}}},
+        ]
+        calls = []
+        def opener(request, timeout):
+            calls.append(request.full_url)
+            return Response(payloads[len(calls) - 1])
+        client = SportmonksClient("secret-token", opener=opener, sleep=lambda _: None)
+        rows = client.fetch_all("https://cricket.sportmonks.com/api/v2.0/fixtures")
+        self.assertEqual([row["id"] for row in rows], [1, 2])
+        self.assertEqual(len(calls), 2)
+
     def test_retries_rate_limit_then_succeeds(self):
         calls = []
         def opener(request, timeout):
