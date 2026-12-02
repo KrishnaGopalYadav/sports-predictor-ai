@@ -110,7 +110,8 @@ def build_match_features(db: Session, match_id: int, lookback: int = 5) -> dict:
     home_features, home_sources = _team_features(db, home, prior_matches, lookback, target.scheduled_at)
     away_features, away_sources = _team_features(db, away, prior_matches, lookback, target.scheduled_at)
     source_ids = sorted(set(home_sources + away_sources))
-    source_by_id = {m.id: m.scheduled_at for m in prior_matches}\n    source_cutoff = max((source_by_id[mid] for mid in source_ids), default=None)
+    source_by_id = {m.id: m.scheduled_at for m in prior_matches}
+    source_cutoff = max((source_by_id[mid] for mid in source_ids), default=None)
     features = {
         "feature_set_version": FEATURE_SET_VERSION,
         "sport": target.sport.value,
