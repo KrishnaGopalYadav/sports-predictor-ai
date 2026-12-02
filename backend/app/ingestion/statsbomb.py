@@ -212,23 +212,33 @@ def ingest_directory(root: Path, output: Path, load_db: bool = False) -> dict[st
     normalized = output / "matches.jsonl"
     counts = {"matches_seen": 0, "matches_normalized": 0, "matches_loaded": 0, "duplicates_skipped": 0, "missing_events": 0, "invalid": 0}
     db = SessionLocal() if load_db else None
-    with normalized.open("w", encoding="utf-8") as target:
-        for match_file in sorted(matches_root.glob("*/*.json")):
-            for match in json.loads(match_file.read_text(encoding="utf-8")):
-                counts["matches_seen"] += 1
-                event_file = events_root / f"{match['match_id']}.json"
-                if not event_file.exists():
-                    counts["missing_events"] += 1
-                    continue
-                try:
-                    item = normalize_match(match, json.loads(event_file.read_text(encoding="utf-8")))
-                except (KeyError, TypeError, ValueError):
-                    counts["invalid"] += 1
-                    continue
-                target.write(json.dumps(item, separators=(",", ":")) + "\n")
-                counts["matches_normalized"] += 1
-    if db is not None:
-        db.close()
+    try:
+        with normalized.open("w", encoding="utf-8") as target:
+            for match_file in sorted(matches_root.glob("*/*.json")):
+                for match in json.loads(match_file.read_text(encoding="utf-8")):
+                    counts["matches_seen"] += 1
+                    event_file = events_root / f"{match['match_id']}.json"
+                    if not event_file.exists():
+                        counts["missing_events"] += 1
+                        continue
+                    try:
+                        item = normalize_match(match, json.loads(event_file.read_text(encoding="utf-8")))
+                    except (KeyError, TypeError, ValueError):
+                        counts["invalid"] += 1
+                        continue
+                    target.write(json.dumps(item, separators=(",", ":")) + "\n")
+                    counts["matches_normalized"] += 1
+                    if db is not None:
+                        try:
+                            inserted = persist_match(db, item)
+                            db.commit()
+                            counts["matches_loaded" if inserted else "duplicates_skipped"] += 1
+                        except Exception:
+                            db.rollback()
+                            raise
+    finally:
+        if db is not None:
+            db.close()
     manifest = {"provider": "StatsBomb Open Data", "counts": counts,
                 "database_loaded": load_db,
                 "normalized_file": str(normalized),
