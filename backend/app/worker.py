@@ -1,0 +1,145 @@
+"""Local polling worker for normalized sports feeds, RAG, model refresh and jobs."""
+import json, os, time, urllib.request
+from datetime import datetime, timezone, timedelta
+from sqlalchemy import select
+from app.database import SessionLocal
+from app.models import Match, MatchStatus
+from app.sports.platform_models import BackgroundJob, UserNotification
+
+def _fetch_json(url, token=""):
+    headers={"Accept":"application/json"}
+    if token: headers["Authorization"]="Bearer "+token
+    req=urllib.request.Request(url,headers=headers)
+    with urllib.request.urlopen(req,timeout=20) as response:
+        return json.loads(response.read().decode())
+
+def poll_fixtures(db,sport=None):
+    from app.api.platform_routes import sync_fixtures
+    results=[]
+    for code in (["cricket","football"] if sport is None else [sport]):
+        prefix=code.upper(); url=os.getenv(prefix+"_FIXTURE_FEED_URL","")
+        if not url: continue
+        data=_fetch_json(url,os.getenv(prefix+"_PROVIDER_TOKEN",""))
+        provider=os.getenv(prefix+"_PROVIDER_NAME",code+"_normalized_feed")
+        results.append(sync_fixtures({"provider":provider,"sport":code,"fixtures":data.get("fixtures",[])},
+            os.getenv("INGESTION_API_TOKEN"),db))
+    if not results: raise RuntimeError("no fixture feed configured; set CRICKET_FIXTURE_FEED_URL and/or FOOTBALL_FIXTURE_FEED_URL")
+    return results
+
+def poll_live(db,sport=None):
+    from app.api.platform_routes import ingest_live_events
+    query=db.query(Match).filter(Match.status==MatchStatus.live)
+    if sport: query=query.filter(Match.sport==sport)
+    matches=query.all(); updated=configured=0
+    for match in matches:
+        code=match.sport.value; prefix=code.upper(); template=os.getenv(prefix+"_LIVE_FEED_URL_TEMPLATE","")
+        if not template: continue
+        configured+=1
+        url=template.replace("{match_id}",str(match.id)).replace("{external_id}",str(match.external_id or ""))
+        data=_fetch_json(url,os.getenv(prefix+"_PROVIDER_TOKEN",""))
+        if data.get("events"):
+            ingest_live_events(match.id,{"provider":os.getenv(prefix+"_PROVIDER_NAME",code+"_normalized_feed"),
+                "events":data["events"],"stale_after_seconds":int(data.get("stale_after_seconds",30))},
+                os.getenv("INGESTION_API_TOKEN"),db)
+            updated+=len(data["events"])
+    if matches and not configured: raise RuntimeError("live matches exist but no *_LIVE_FEED_URL_TEMPLATE is configured")
+    return {"active_matches":len(matches),"events_ingested":updated}
+
+def poll_research(db):
+    from app.api.platform_routes import add_research_document
+    url=os.getenv("RESEARCH_FEED_URL","")
+    if not url: raise RuntimeError("set RESEARCH_FEED_URL to a permitted normalized research feed")
+    data=_fetch_json(url,os.getenv("RESEARCH_PROVIDER_TOKEN","")); results=[]
+    for document in data.get("documents",[]): results.append(add_research_document(document,db))
+    return {"documents_received":len(results)}
+
+def refresh_upcoming_predictions(db,sport=None):
+    from app.ml.trained_models import predict_with_champion
+    query=db.query(Match).filter(Match.status==MatchStatus.scheduled,Match.scheduled_at>=datetime.now(timezone.utc))
+    if sport: query=query.filter(Match.sport==sport)
+    available=created=skipped=0
+    for match in query.order_by(Match.scheduled_at.asc()).limit(500).all():
+        try:
+            result=predict_with_champion(db,match.id)
+            available+=1; created+=int(result.get("refreshed",False))
+        except LookupError: skipped+=1
+    db.commit()
+    return {"predictions_available":available,"created_or_refreshed":created,"skipped":skipped}
+
+def run_once():
+    db=SessionLocal()
+    try:
+        now=datetime.now(timezone.utc)
+        job=db.execute(select(BackgroundJob).where(BackgroundJob.status=="queued",BackgroundJob.available_at<=now)
+            .order_by(BackgroundJob.available_at,BackgroundJob.id).limit(1)).scalar_one_or_none()
+        if job is None: return False
+        job.status,job.locked_at="running",now; job.attempts+=1; db.commit()
+        payload=json.loads(job.payload)
+        try:
+            if job.job_type=="notification_dispatch":
+                item=payload.get("notification",{})
+                db.add(UserNotification(match_id=item.get("match_id"),notification_type=item.get("type","system"),
+                    title=item.get("title","Sports Predictor update"),body=item.get("body",""),
+                    payload=json.dumps(item.get("payload",{})),created_at=datetime.now(timezone.utc)))
+            elif job.job_type=="post_match_evaluation":
+                from app.ml.post_match_learning import evaluate_completed_match
+                evaluate_completed_match(db,int(payload["match_id"]))
+            elif job.job_type=="model_training":
+                from app.ml.trained_models import train_candidate
+                train_candidate(db,str(payload["sport"]))
+            elif job.job_type=="fixture_sync": poll_fixtures(db,payload.get("sport"))
+            elif job.job_type=="live_refresh": poll_live(db,payload.get("sport"))
+            elif job.job_type=="research_ingestion": poll_research(db)
+            elif job.job_type=="pre_match_refresh": refresh_upcoming_predictions(db,payload.get("sport"))
+            else: raise RuntimeError(f"unsupported job type: {job.job_type}")
+            job.status,job.finished_at,job.last_error="completed",datetime.now(timezone.utc),None; db.commit()
+        except Exception as exc:
+            db.rollback(); job=db.get(BackgroundJob,job.id); job.last_error=str(exc)[:2000]
+            if job.attempts>=5: job.status="failed"
+            else: job.status="queued"; job.available_at=datetime.now(timezone.utc)+timedelta(seconds=min(3600,15*(2**job.attempts)))
+            db.commit()
+        return True
+    finally: db.close()
+
+def main():
+    live_interval=max(5,int(os.getenv("LIVE_POLL_SECONDS","15")))
+    fixture_interval=max(60,int(os.getenv("FIXTURE_POLL_SECONDS","900")))
+    research_interval=max(300,int(os.getenv("RESEARCH_POLL_SECONDS","3600")))
+    prediction_interval=max(300,int(os.getenv("PREDICTION_REFRESH_SECONDS","21600")))
+    next_live=next_fixture=next_research=next_prediction=0.0
+    while True:
+        now=time.monotonic()
+        if now>=next_fixture:
+            db=SessionLocal()
+            try:
+                try: poll_fixtures(db)
+                except Exception as exc: print("fixture poll:",str(exc),flush=True)
+            finally: db.close()
+            next_fixture=now+fixture_interval
+        if now>=next_live:
+            db=SessionLocal()
+            try:
+                try: poll_live(db)
+                except Exception as exc: print("live poll:",str(exc),flush=True)
+            finally: db.close()
+            next_live=now+live_interval
+        if now>=next_research:
+            db=SessionLocal()
+            try:
+                try: poll_research(db)
+                except Exception as exc: print("research poll:",str(exc),flush=True)
+            finally: db.close()
+            next_research=now+research_interval
+        if now>=next_prediction:
+            db=SessionLocal()
+            try:
+                try: refresh_upcoming_predictions(db)
+                except Exception as exc: print("prediction refresh:",str(exc),flush=True)
+            finally: db.close()
+            next_prediction=now+prediction_interval
+        try:
+            if not run_once(): time.sleep(2)
+        except Exception as exc:
+            print("worker error:",str(exc),flush=True); time.sleep(3)
+
+if __name__=="__main__": main()
