@@ -4,7 +4,8 @@ from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.models import Match, MatchStatus, Sport, Team, Competition, Prediction
+from app.models import Match, MatchStatus, Sport, Team, Competition, Prediction, Player
+from app.sports.models import CricketInnings, CricketBattingPerformance, CricketBowlingPerformance, FootballMatchStat, FootballPlayerMatchStat
 from app.sports.platform_models import ProviderSync, LiveEvent, LiveMatchState, LivePredictionSnapshot, ResearchDocument, ResearchChunk, BackgroundJob, UserNotification
 
 router = APIRouter(prefix="/api/v1", tags=["fixtures", "live", "research", "jobs", "notifications"])
@@ -29,6 +30,63 @@ def _team(db, sport, name):
     if row is None:
         row = Team(sport=sport, name=name); db.add(row); db.flush()
     return row
+
+
+def _get_player(db,sport,name,team_id=None,role=None):
+    name=str(name or "").strip()
+    if not name: raise HTTPException(422,detail="player name cannot be empty")
+    query=db.query(Player).filter(Player.sport==sport,Player.name==name)
+    if team_id is not None: query=query.filter(Player.team_id==team_id)
+    player=query.first()
+    if player is None:
+        player=Player(sport=sport,name=name,team_id=team_id,role=role); db.add(player); db.flush()
+    elif team_id is not None and player.team_id is None: player.team_id=team_id
+    return player
+
+def _persist_completed_stats(db,match,data):
+    sport=match.sport
+    if sport==Sport.cricket:
+        for item in data.get("innings",[]):
+            team=_team(db,sport,item.get("batting_team")); number=int(item.get("innings_number",1))
+            innings=db.query(CricketInnings).filter_by(match_id=match.id,innings_number=number).first()
+            if innings is None:
+                innings=CricketInnings(match_id=match.id,innings_number=number,batting_team_id=team.id); db.add(innings); db.flush()
+            innings.batting_team_id=team.id
+            innings.runs=int(item.get("runs",0)); innings.wickets=int(item.get("wickets",0))
+            innings.legal_balls=int(item.get("legal_balls",0)); innings.extras=int(item.get("extras",0))
+            for stat in item.get("batting",[]):
+                player=_get_player(db,sport,stat.get("player_name"),team.id,"batter")
+                row=db.query(CricketBattingPerformance).filter_by(innings_id=innings.id,player_id=player.id).first()
+                if row is None: row=CricketBattingPerformance(innings_id=innings.id,player_id=player.id); db.add(row)
+                row.runs=int(stat.get("runs",0)); row.balls_faced=int(stat.get("balls_faced",0))
+                row.fours=int(stat.get("fours",0)); row.sixes=int(stat.get("sixes",0)); row.dismissal=stat.get("dismissal")
+            bowling_team=_team(db,sport,item["bowling_team"]) if item.get("bowling_team") else None
+            for stat in item.get("bowling",[]):
+                player=_get_player(db,sport,stat.get("player_name"),bowling_team.id if bowling_team else None,"bowler")
+                row=db.query(CricketBowlingPerformance).filter_by(innings_id=innings.id,player_id=player.id).first()
+                if row is None: row=CricketBowlingPerformance(innings_id=innings.id,player_id=player.id); db.add(row)
+                row.legal_balls=int(stat.get("legal_balls",0)); row.runs_conceded=int(stat.get("runs_conceded",0)); row.wickets=int(stat.get("wickets",0))
+    else:
+        stats=data.get("match_stats",data)
+        row=db.query(FootballMatchStat).filter_by(match_id=match.id).first()
+        if row is None: row=FootballMatchStat(match_id=match.id,source_provider=str(data.get("provider","normalized_feed"))); db.add(row)
+        row.home_goals=int(stats.get("home_goals",0)); row.away_goals=int(stats.get("away_goals",0))
+        row.home_xg=stats.get("home_xg"); row.away_xg=stats.get("away_xg")
+        for stat in data.get("players",[]):
+            team=_team(db,sport,stat.get("team_name")) if stat.get("team_name") else None
+            player=_get_player(db,sport,stat.get("player_name"),team.id if team else None,stat.get("role"))
+            p=db.query(FootballPlayerMatchStat).filter_by(match_id=match.id,player_id=player.id).first()
+            if p is None: p=FootballPlayerMatchStat(match_id=match.id,player_id=player.id,team_id=team.id if team else None); db.add(p)
+            p.team_id=team.id if team else p.team_id
+            for field in ("minutes_played","goals","assists","shots","shots_on_target","passes_completed","tackles","saves"):
+                if field in stat: setattr(p,field,float(stat[field]) if field=="minutes_played" else int(stat[field]))
+    if data.get("result") is not None: match.result=str(data["result"])
+    elif sport==Sport.football:
+        stats=data.get("match_stats",data); hg=int(stats.get("home_goals",0)); ag=int(stats.get("away_goals",0))
+        match.result="home" if hg>ag else "away" if ag>hg else "draw"
+    match.status=MatchStatus.completed
+    db.flush()
+    return {"match_id":match.id,"sport":sport.value,"status":"completed","result":match.result}
 
 @router.post("/providers/fixtures/sync")
 def sync_fixtures(payload: dict, x_ingestion_token: str | None = Header(default=None), db: Session = Depends(get_db)):
@@ -60,6 +118,7 @@ def sync_fixtures(payload: dict, x_ingestion_token: str | None = Header(default=
         match.competition_id, match.raw_payload = competition.id if competition else None, json.dumps(item,sort_keys=True)
         if item.get("status") in {s.value for s in MatchStatus}: match.status = MatchStatus(item["status"])
         if item.get("result") is not None and match.status == MatchStatus.completed: match.result = str(item["result"])
+        if item.get("result_data") and match.status == MatchStatus.completed: _persist_completed_stats(db,match,item["result_data"])
         if match.status == MatchStatus.completed and not was_completed:
             newly_completed.append(match.id)
             db.add(UserNotification(match_id=match.id,notification_type="match_completed",
@@ -103,6 +162,29 @@ def _live_probs(sport,state):
         batting=1/(1+math.exp(-max(-12,min(12,z))))
     home=batting if state["batting_team"]=="home" else 1-batting
     return {"home":home,"draw":0.0,"away":1-home}
+
+
+@router.post("/matches/{match_id}/results")
+def ingest_completed_result(match_id:int,payload:dict,x_ingestion_token:str|None=Header(default=None),db:Session=Depends(get_db)):
+    _guard(x_ingestion_token)
+    match=db.get(Match,match_id)
+    if match is None: raise HTTPException(404,detail="match not found")
+    if not isinstance(payload.get("result_data"),dict): raise HTTPException(422,detail="result_data object required")
+    was_completed=match.status==MatchStatus.completed
+    result=_persist_completed_stats(db,match,payload["result_data"])
+    if not was_completed:
+        db.add(UserNotification(match_id=match_id,notification_type="match_completed",title="Match completed",
+            body="Verified final result and player statistics were ingested.",payload=json.dumps({"result":match.result}),
+            created_at=datetime.now(timezone.utc)))
+        if db.query(Prediction).filter_by(match_id=match_id).count():
+            db.add(BackgroundJob(job_type="post_match_evaluation",payload=json.dumps({"match_id":match_id}),
+                status="queued",attempts=0,available_at=datetime.now(timezone.utc),created_at=datetime.now(timezone.utc)))
+        completed=db.query(Match).filter(Match.sport==match.sport,Match.status==MatchStatus.completed).count()
+        if completed>=30:
+            db.add(BackgroundJob(job_type="model_training",payload=json.dumps({"sport":match.sport.value}),
+                status="queued",attempts=0,available_at=datetime.now(timezone.utc),created_at=datetime.now(timezone.utc)))
+    db.commit()
+    return result
 
 @router.post("/matches/{match_id}/live/events")
 def ingest_live_events(match_id:int,payload:dict,x_ingestion_token:str|None=Header(default=None),db:Session=Depends(get_db)):

@@ -60,3 +60,13 @@ A vendor-specific adapter must still map that vendor's real API schema, paginati
 A dependency-free chronological softmax candidate trainer is available through POST /api/v1/models/train. It builds time-aware team-form feature snapshots from completed historical matches, uses an 80/20 chronological train/holdout split, and persists candidate coefficients, feature normalization, holdout fixture IDs, log loss and Brier score. Supported results include home/away/draw and provider winner team names.
 
 GET /api/v1/models lists candidates and champions. POST /api/v1/models/{id}/promote is explicit; if a champion exists, the candidate must be evaluated on exactly the same holdout fixture IDs and improve both log loss and Brier score. POST /api/v1/matches/{id}/predict-trained uses only the promoted champion. Training is a small interpretable team-form baseline, not a sophisticated final model; player-specific trained models, probability calibration, subgroup validation and larger feature sets remain outstanding.
+
+
+## Verified final scorecard ingestion and future-feature propagation
+
+- POST /api/v1/matches/{match_id}/results accepts a normalized result_data object and persists final cricket innings, batting/bowling scorecards, football match scores/xG and football player-match statistics.
+- Fixture sync accepts the same normalized result_data field when a fixture is marked completed.
+- Completion transitions enqueue frozen-prediction evaluation when a pre-match prediction exists, and enqueue a model-training candidate job once the sport has at least 30 completed matches.
+- The normalized cricket result_data shape has innings[] entries with innings_number, batting_team, runs, wickets, legal_balls, extras, batting[] and bowling[].
+- The normalized football result_data shape has match_stats (home_goals, away_goals, optional home_xg/away_xg) and players[] with player_name, team_name, minutes_played and available event statistics.
+- The persisted structured records feed the existing time-aware feature builder and historical player forecast endpoint for future matches. Only completed matches scheduled strictly before a target are eligible.
