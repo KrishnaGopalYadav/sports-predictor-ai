@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
@@ -221,3 +222,53 @@ def read_backtest(run_id: int, db: Session = Depends(get_db)):
     if result is None:
         raise HTTPException(status_code=404, detail="backtest run not found")
     return result
+
+
+# Evidence remains quarantined until reviewed; only verified, unexpired evidence
+# whose publication and observation times precede the requested as-of instant is returned.
+from app.sports.evidence import ingest_evidence, verify_evidence, evidence_as_of
+from app.sports.evidence_models import MatchEvidence
+
+
+@router.post("/evidence")
+def create_evidence(payload: dict, db: Session = Depends(get_db)):
+    try:
+        result = ingest_evidence(db, payload)
+        db.commit()
+        return result
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc))
+    except (ValueError, TypeError, KeyError) as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+@router.post("/evidence/{evidence_id}/verify")
+def review_evidence(evidence_id: int, db: Session = Depends(get_db)):
+    try:
+        result = verify_evidence(db, evidence_id)
+        db.commit()
+        return result
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+@router.get("/matches/{match_id}/evidence")
+def list_match_evidence(match_id: int, as_of: datetime | None = None,
+                        db: Session = Depends(get_db)):
+    if db.get(Match, match_id) is None:
+        raise HTTPException(status_code=404, detail="match not found")
+    cutoff = as_of or datetime.now(timezone.utc)
+    try:
+        return {
+            "match_id": match_id,
+            "as_of": cutoff,
+            "evidence": evidence_as_of(db, match_id, cutoff),
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
