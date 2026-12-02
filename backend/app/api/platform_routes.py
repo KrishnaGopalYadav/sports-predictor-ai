@@ -4,7 +4,7 @@ from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.models import Match, MatchStatus, Sport, Team, Competition
+from app.models import Match, MatchStatus, Sport, Team, Competition, Prediction
 from app.sports.platform_models import ProviderSync, LiveEvent, LiveMatchState, LivePredictionSnapshot, ResearchDocument, ResearchChunk, BackgroundJob, UserNotification
 
 router = APIRouter(prefix="/api/v1", tags=["fixtures", "live", "research", "jobs", "notifications"])
@@ -37,6 +37,7 @@ def sync_fixtures(payload: dict, x_ingestion_token: str | None = Header(default=
     if not provider or sport_value not in ("cricket","football") or not isinstance(fixtures,list):
         raise HTTPException(422, detail="provider, sport and fixtures[] are required")
     sport, started, created, updated = Sport(sport_value), datetime.now(timezone.utc), 0, 0
+    newly_completed=[]
     for item in fixtures:
         if not isinstance(item,dict): raise HTTPException(422, detail="fixture must be an object")
         external = str(item.get("external_id","")).strip()
@@ -54,10 +55,21 @@ def sync_fixtures(payload: dict, x_ingestion_token: str | None = Header(default=
             match = Match(sport=sport,external_id=f"{provider}:{external}",home_team_id=home.id,away_team_id=away.id,scheduled_at=scheduled,status=MatchStatus.scheduled)
             db.add(match); db.flush(); created += 1
         else: updated += 1
+        was_completed = match.status == MatchStatus.completed
         match.home_team_id, match.away_team_id, match.scheduled_at = home.id, away.id, scheduled
         match.competition_id, match.raw_payload = competition.id if competition else None, json.dumps(item,sort_keys=True)
         if item.get("status") in {s.value for s in MatchStatus}: match.status = MatchStatus(item["status"])
         if item.get("result") is not None and match.status == MatchStatus.completed: match.result = str(item["result"])
+        if match.status == MatchStatus.completed and not was_completed: newly_completed.append(match.id)
+    db.flush()
+    for completed_id in newly_completed:
+        if db.query(Prediction).filter_by(match_id=completed_id).count():
+            db.add(BackgroundJob(job_type="post_match_evaluation",payload=json.dumps({"match_id":completed_id}),
+                status="queued",attempts=0,available_at=datetime.now(timezone.utc),created_at=datetime.now(timezone.utc)))
+    completed_total=db.query(Match).filter(Match.sport==sport,Match.status==MatchStatus.completed).count()
+    if newly_completed and completed_total>=30:
+        db.add(BackgroundJob(job_type="model_training",payload=json.dumps({"sport":sport_value}),
+            status="queued",attempts=0,available_at=datetime.now(timezone.utc),created_at=datetime.now(timezone.utc)))
     finished = datetime.now(timezone.utc)
     sync = ProviderSync(provider=provider,sport=sport_value,sync_type="fixtures",status="completed",
         records_seen=len(fixtures),records_created=created,records_updated=updated,detail='{"contract":"normalized_fixture_v1"}',
@@ -122,6 +134,15 @@ def ingest_live_events(match_id:int,payload:dict,x_ingestion_token:str|None=Head
         match.status=MatchStatus.live
         probs=_live_probs(match.sport.value,state)
         if probs:
+            previous=db.query(LivePredictionSnapshot).filter_by(match_id=match_id).order_by(LivePredictionSnapshot.created_at.desc()).first()
+            if previous:
+                old=[previous.probability_home or 0,previous.probability_draw or 0,previous.probability_away or 0]
+                new=[probs["home"],probs["draw"],probs["away"]]
+                if max(abs(a-b) for a,b in zip(old,new))>=0.08:
+                    db.add(UserNotification(match_id=match_id,notification_type="probability_movement",
+                        title="Live probability moved",body="The experimental in-play estimate changed materially.",
+                        payload=json.dumps({"previous":old,"current":new,"model_version":"inplay-heuristic-v1"}),
+                        created_at=now))
             db.add(LivePredictionSnapshot(match_id=match_id,state_version=row.state_version,model_version="inplay-heuristic-v1",
                 probability_home=probs["home"],probability_draw=probs["draw"],probability_away=probs["away"],
                 feature_snapshot=json.dumps(state,sort_keys=True),status="experimental",created_at=now))
