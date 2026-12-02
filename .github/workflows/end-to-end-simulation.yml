@@ -109,7 +109,11 @@ jobs:
       - name: Install frontend dependencies
         run: npm install --no-audit --no-fund
       - name: Build Next.js production application
-        run: npm run build
+        run: |
+          npm run build
+          test -f out/index.html
+          test -f out/manifest.json
+          test -f out/sw.js
         env:
           NEXT_TELEMETRY_DISABLED: "1"
           NEXT_PUBLIC_API_BASE_URL: http://127.0.0.1:8000
