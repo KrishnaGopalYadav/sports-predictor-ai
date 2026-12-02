@@ -2,7 +2,7 @@
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0003_learning_and_player_predictions"
+revision = "0003_learning_player"
 down_revision = "0002_match_result_text"
 branch_labels = None
 depends_on = None
