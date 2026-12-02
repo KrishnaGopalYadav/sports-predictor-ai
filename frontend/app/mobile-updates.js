@@ -23,7 +23,7 @@ export default function MobileUpdates() {
       try {
         const [appInfo, response] = await Promise.all([
           App.getInfo(),
-          fetch("/app-version.json", { cache: "no-store" })
+          fetch(`${process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000"}/api/v1/app/release`, { cache: "no-store" })
         ]);
         if (!response.ok) return;
         const latest = await response.json();
