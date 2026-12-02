@@ -133,3 +133,17 @@ def analytics_overview(db: Session = Depends(get_db)):
         "synthetic_events": db.query(func.count(LearningEvent.id)).filter(
             LearningEvent.dataset_kind == "synthetic").scalar() or 0,
     }
+
+
+@router.post("/learning/governance")
+def evaluate_candidate(payload: dict):
+    from app.ml.simulation import champion_challenger_decision
+    champion_rows = payload.get("champion_rows", [])
+    challenger_rows = payload.get("challenger_rows", [])
+    try:
+        return champion_challenger_decision(
+            champion_rows, challenger_rows,
+            leakage_checks_passed=payload.get("leakage_checks_passed", False),
+        )
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
