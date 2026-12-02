@@ -82,7 +82,9 @@ jobs:
               "rows":[{"probabilities":{"home":0.7,"draw":0.2,"away":0.1},
                        "actual_result":"home"}]})
           assert score["count"] == 1 and score["log_loss"] > 0
-          print(json.dumps({"cricket":cricket,"football":football,"evaluation":score}, indent=2))
+          release = json.load(urlopen(base + "/api/v1/app/release", timeout=10))
+          assert release["version"] and release["minimumSupportedVersion"]
+          print(json.dumps({"cricket":cricket,"football":football,"evaluation":score,"app_release":release}, indent=2))
           PY
       - name: Upload API logs on failure
         if: failure()
