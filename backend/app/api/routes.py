@@ -147,3 +147,45 @@ def evaluate_candidate(payload: dict):
         )
     except (ValueError, KeyError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+
+
+# Time-aware feature snapshots are versioned and persisted independently from predictions.
+from app.ml.feature_engineering import build_match_features, FEATURE_SET_VERSION
+from app.sports.feature_models import FeatureSnapshot
+
+
+@router.post("/features/snapshot/{match_id}")
+def create_feature_snapshot(match_id: int, lookback: int = 5, db: Session = Depends(get_db)):
+    try:
+        result = build_match_features(db, match_id, lookback)
+        db.commit()
+        return result
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.get("/features/snapshot/{match_id}")
+def get_feature_snapshot(match_id: int, db: Session = Depends(get_db)):
+    row = db.query(FeatureSnapshot).filter(
+        FeatureSnapshot.match_id == match_id,
+        FeatureSnapshot.feature_set_version == FEATURE_SET_VERSION,
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="feature snapshot not found")
+    return {
+        "snapshot_id": row.id,
+        "match_id": row.match_id,
+        "sport": row.sport,
+        "feature_set_version": row.feature_set_version,
+        "as_of": row.as_of,
+        "source_cutoff_at": row.source_cutoff_at,
+        "source_match_ids": json.loads(row.source_match_ids),
+        "features": json.loads(row.features),
+    }
