@@ -1,0 +1,152 @@
+name: Build and publish platform release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  mobile-builds:
+    name: Build \${{ matrix.platform }} app
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: android
+            os: ubuntu-latest
+          - platform: ios-simulator
+            os: macos-latest
+    runs-on: \${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Resolve release version
+        id: version
+        shell: bash
+        run: echo "version=\${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - name: Build shared web assets
+        working-directory: frontend
+        env:
+          NEXT_PUBLIC_API_BASE_URL: \${{ vars.API_BASE_URL }}
+        run: |
+          npm install --no-audit --no-fund
+          npm version "\${{ steps.version.outputs.version }}" --no-git-tag-version
+          npm run build
+      - name: Generate Android native project
+        if: matrix.platform == 'android'
+        working-directory: frontend
+        run: |
+          npx cap add android
+          npx cap sync android
+      - name: Build Android release bundle (unsigned)
+        if: matrix.platform == 'android'
+        working-directory: frontend/android
+        run: ./gradlew bundleRelease
+      - name: Upload Android bundle
+        if: matrix.platform == 'android'
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-aab-unsigned
+          path: frontend/android/app/build/outputs/bundle/release/*.aab
+      - name: Generate iOS native project
+        if: matrix.platform == 'ios-simulator'
+        working-directory: frontend
+        run: |
+          npx cap add ios
+          npx cap sync ios
+      - name: Build iOS simulator app
+        if: matrix.platform == 'ios-simulator'
+        working-directory: frontend/ios/App
+        run: |
+          xcodebuild -workspace App.xcworkspace -scheme App -sdk iphonesimulator -configuration Release -derivedDataPath build build
+          ditto -c -k --sequesterRsrc --keepParent build/Build/Products/Release-iphonesimulator/App.app ../../sports-predictor-ios-simulator.zip
+      - name: Upload iOS simulator build
+        if: matrix.platform == 'ios-simulator'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator-build
+          path: frontend/sports-predictor-ios-simulator.zip
+
+  desktop-builds:
+    name: Build desktop on \${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+          - os: macos-latest
+          - os: windows-latest
+    runs-on: \${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Require desktop update signing keys
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: \${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_UPDATER_PUBLIC_KEY: \${{ secrets.TAURI_UPDATER_PUBLIC_KEY }}
+        run: |
+          test -n "$TAURI_SIGNING_PRIVATE_KEY" || { echo "Configure TAURI_SIGNING_PRIVATE_KEY before public desktop releases."; exit 1; }
+          test -n "$TAURI_UPDATER_PUBLIC_KEY" || { echo "Configure TAURI_UPDATER_PUBLIC_KEY before public desktop releases."; exit 1; }
+      - name: Resolve release version
+        id: version
+        shell: bash
+        run: echo "version=\${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - name: Build shared frontend
+        working-directory: frontend
+        env:
+          NEXT_PUBLIC_API_BASE_URL: \${{ vars.API_BASE_URL }}
+        run: |
+          npm install --no-audit --no-fund
+          npm version "\${{ steps.version.outputs.version }}" --no-git-tag-version
+          npm run build
+      - name: Configure updater key and version
+        shell: bash
+        env:
+          TAURI_UPDATER_PUBLIC_KEY: \${{ secrets.TAURI_UPDATER_PUBLIC_KEY }}
+          RELEASE_VERSION: \${{ steps.version.outputs.version }}
+        run: |
+          python - <<'PY'
+          import json, os, pathlib
+          path = pathlib.Path("src-tauri/tauri.conf.json")
+          config = json.loads(path.read_text())
+          config["plugins"]["updater"]["pubkey"] = os.environ["TAURI_UPDATER_PUBLIC_KEY"]
+          config["version"] = os.environ["RELEASE_VERSION"]
+          path.write_text(json.dumps(config, indent=2) + "\n")
+          PY
+      - name: Build signed desktop installers and updater artifacts
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: \${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: \${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: src-tauri
+          tagName: \${{ github.ref_name }}
+          releaseName: "Sports Predictor AI \${{ github.ref_name }}"
+          releaseBody: "See release notes and platform artifacts attached to this release."
+          releaseDraft: true
+          prerelease: false
+          args: --bundles all
+
+  publish-mobile-artifacts:
+    needs: mobile-builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: \${{ github.ref_name }}
+          draft: true
+          files: |
+            release-artifacts/android-aab-unsigned/*.aab
+            release-artifacts/ios-simulator-build/*.zip
