@@ -62,6 +62,10 @@ Tauri's updater distributes signed update bundles and a signed update manifest. 
 - Apple distribution certificate, password, provisioning profile and App Store Connect API credentials for signed iOS distribution.
 - Apple Developer Program and Google Play developer accounts are required for store publication.
 
+The API release metadata endpoint is `GET /api/v1/app/release`. Set `RELEASE_VERSION`, `MINIMUM_MOBILE_VERSION`, `ANDROID_STORE_URL`, `IOS_STORE_URL` and `RELEASE_NOTES_URL` in the API hosting environment. The mobile shell compares its installed binary version with this server-controlled metadata and directs users to the appropriate official store when a newer binary is available. For a forced security/compatibility update, raise `MINIMUM_MOBILE_VERSION`.
+
+The desktop app checks the signed Tauri updater manifest from the GitHub Release and offers an in-app install/restart action. Its private signing key stays in CI; the corresponding public key is embedded in the application.
+
 The workflows deliberately fail early when required production secrets are missing. A successful local/CI build is not the same as a signed, store-approved public release.
 
 ## App identity and launch preparation
