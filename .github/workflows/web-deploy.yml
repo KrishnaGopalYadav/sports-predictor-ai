@@ -26,10 +26,10 @@ jobs:
           node-version: "20"
       - name: Validate deployment configuration
         env:
-          API_BASE_URL: \${{ vars.API_BASE_URL }}
-          VERCEL_TOKEN: \${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: \${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: \${{ secrets.VERCEL_PROJECT_ID }}
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
         run: |
           test -n "$API_BASE_URL" || { echo "Set Actions variable API_BASE_URL to the public HTTPS API URL."; exit 1; }
           test -n "$VERCEL_TOKEN" || { echo "Set VERCEL_TOKEN in Actions secrets."; exit 1; }
@@ -41,10 +41,10 @@ jobs:
       - name: Build and deploy website
         working-directory: frontend
         env:
-          NEXT_PUBLIC_API_BASE_URL: \${{ vars.API_BASE_URL }}
-          VERCEL_TOKEN: \${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: \${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: \${{ secrets.VERCEL_PROJECT_ID }}
+          NEXT_PUBLIC_API_BASE_URL: ${{ vars.API_BASE_URL }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
         run: |
           npm install --global vercel
           vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
