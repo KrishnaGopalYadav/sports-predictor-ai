@@ -31,6 +31,7 @@ export default function MobileUpdates() {
           const platform = Capacitor.getPlatform();
           setRelease({
             version: latest.version,
+            required: compareVersions(appInfo.version, latest.minimumSupportedVersion) < 0,
             url: platform === "ios" ? latest.iosStoreUrl : latest.androidStoreUrl,
             notes: latest.releaseNotesUrl
           });
@@ -44,7 +45,7 @@ export default function MobileUpdates() {
   }, []);
   if (!release) return null;
   return <aside className="platform-update" role="status">
-    <span>Sports Predictor AI {release.version} is available.</span>
+    <span>Sports Predictor AI {release.version} is available{release.required ? " and required" : ""}.</span>
     {release.url ? <a href={release.url} target="_blank" rel="noreferrer">Update in app store</a> : <span>Store update link will appear when the app is published.</span>}
     {release.notes && <a href={release.notes}>Release notes</a>}
   </aside>;
