@@ -135,12 +135,12 @@ def _iso_utc(value: Any) -> str:
 
 def _cricket_status(fixture: dict[str, Any]) -> str:
     status = str(fixture.get("status") or "").strip().lower()
-    if fixture.get("live") is True or fixture.get("live") == 1:
-        return "live"
     if status in {"finished", "aban.", "abandoned", "no result", "no-result"}:
         return "completed"
     if status in {"cancelled", "canceled", "cancl."}:
         return "cancelled"
+    if fixture.get("live") is True or fixture.get("live") == 1:
+        return "live"
     return "scheduled"
 
 
