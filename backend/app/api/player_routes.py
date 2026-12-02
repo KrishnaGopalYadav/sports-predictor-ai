@@ -35,7 +35,7 @@ def historical_player_forecast(player_id:int,payload:dict,db:Session=Depends(get
             if match: stmt=stmt.where(Match.scheduled_at<match.scheduled_at)
             rows=db.scalars(stmt.order_by(Match.scheduled_at.desc()).limit(sample_limit)).all()
             if metric not in ("wickets","runs_conceded"): raise HTTPException(422,detail="bowler metric must be wickets or runs_conceded")
-            for row in rows: values.append(float(getattr(row,metric))); exposure.append(float(row.legal_balls)); source_match_ids.append(row.innings_id)
+            for row in rows: values.append(float(getattr(row,metric))); exposure.append(float(row.legal_balls)); source_match_ids.append(db.get(CricketInnings,row.innings_id).match_id)
         else:
             stmt=select(CricketBattingPerformance).join(CricketInnings).join(Match).where(
                 CricketBattingPerformance.player_id==player_id,Match.status==MatchStatus.completed)
