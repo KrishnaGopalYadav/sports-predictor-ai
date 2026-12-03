@@ -80,14 +80,19 @@ def train_candidate(db,sport):
             build_match_features(db,match.id)
             snapshot=db.query(FeatureSnapshot).filter_by(match_id=match.id,feature_set_version=FEATURE_SET_VERSION).first()
         rows.append((match,_vector(json.loads(snapshot.features),sport),label))
-    if len(rows)<30: raise ValueError(f"need at least 30 completed matches with supported results; found {len(rows)}")
-    split=max(20,int(len(rows)*.8))
-    if len(rows)-split<5: split=len(rows)-5
-    train,test=rows[:split],rows[split:]
+    if len(rows)<35: raise ValueError(f"need at least 35 completed matches with supported results for train/calibration/holdout splits; found {len(rows)}")
+    test_count=max(5,int(len(rows)*.2))
+    calibration_count=max(5,int(len(rows)*.1))
+    train_count=len(rows)-test_count-calibration_count
+    if train_count<20: raise ValueError("at least twenty chronological training matches are required")
+    train=rows[:train_count]
+    calibration=rows[train_count:train_count+calibration_count]
+    test=rows[train_count+calibration_count:]
     classes=["home","away"] if sport=="cricket" else ["home","draw","away"]
     if len({r[2] for r in train})<len(classes): raise ValueError("training window does not contain every outcome class")
     means,scales,w,b=_fit([r[1] for r in train],[r[2] for r in train],len(classes))
-    probs=[_predict(r[1],means,scales,w,b) for r in test]
+    temperature,calibration_logloss,calibration_brier=_calibrate_temperature(calibration,means,scales,w,b)
+    probs=[_predict(r[1],means,scales,w,b,temperature) for r in test]
     logloss,brier=_metrics(probs,[r[2] for r in test])
     version=f"{sport}-softmax-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')}"
     model=ModelVersion(sport=sport,model_name="Chronological team-form softmax",model_version=version,
