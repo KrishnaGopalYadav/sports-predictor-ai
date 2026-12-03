@@ -106,6 +106,8 @@ class LoginRequest(BaseModel):
 
 def get_current_user(authorization: str | None = Header(default=None), db: Session = Depends(get_db),
     session_cookie: str | None = Cookie(default=None, alias=COOKIE_NAME), request: Request = None) -> User:
+    if not isinstance(session_cookie, str):
+        session_cookie = None
     token = session_cookie or ""
     if session_cookie and request and request.method not in {"GET", "HEAD", "OPTIONS"}:
         _origin_allowed(request)
@@ -166,6 +168,8 @@ def me(user: User = Depends(get_current_user)):
 def logout(authorization: str | None = Header(default=None), db: Session = Depends(get_db),
     user: User = Depends(get_current_user), session_cookie: str | None = Cookie(default=None, alias=COOKIE_NAME),
     response: Response = None, request: Request = None):
+    if not isinstance(session_cookie, str):
+        session_cookie = None
     token = session_cookie or (authorization[7:].strip() if authorization and authorization.startswith("Bearer ") else "")
     row = db.query(UserSession).filter_by(user_id=user.id, token_hash=_hash_value(token), revoked_at=None).first()
     if row:
