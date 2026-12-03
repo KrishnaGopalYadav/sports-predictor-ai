@@ -193,7 +193,7 @@ Review workflow:
 - `POST /api/v1/evidence/{evidence_id}/resolve?decision=accept&reviewed_by=...` to accept one conflicting value and reject its siblings; use `decision=reject` to reject the conflict group.
 - `GET /api/v1/matches/{match_id}/evidence?as_of=...` to retrieve verified evidence known at a specific time.
 
-The evidence ledger records both source observation time and reviewer verification time. A backtest or prediction feature snapshot can use evidence only when it was published, observed, verified and not expired by that snapshot's as-of time. This prevents a report ingested or verified after a historical match from leaking backward into that match's training features. Conflicting claims are quarantined until a reviewer resolves them.
+The evidence ledger records source observation time, reviewer verification time and the supplied reviewer identity. A backtest or prediction feature snapshot can use evidence only when it was published, observed, verified and not expired by that snapshot's as-of time. The reviewer identity is currently an audit field supplied to the API; role-based authorization for evidence review remains a pre-release security requirement. This prevents a report ingested or verified after a historical match from leaking backward into that match's training features. Conflicting claims are quarantined until a reviewer resolves them.
 
 New candidates use `team-form-v3`, retaining v2 venue/competition/momentum features and adding confidence-weighted structured context:
 - Home/away player-absence scores and evidence coverage.
