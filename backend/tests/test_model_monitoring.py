@@ -103,7 +103,8 @@ class ModelMonitoringTests(unittest.TestCase):
         result = refresh_model_monitoring(self.db, "football", 90, 20)
         self.assertEqual(result["items"][0]["sample_count"], 5)
         self.assertEqual(result["items"][0]["status"], "insufficient_data")
-        self.assertIsNone(result["items"][0]["log_loss"])
+        self.assertIsNotNone(result["items"][0]["log_loss"])
+        self.assertEqual(self.db.query(BackgroundJob).filter_by(job_type="model_training",status="queued").count(),0)
 
     def test_predictions_created_after_kickoff_are_excluded(self):
         self._add_matches(25, 0.05, 0.05, 0.90, prediction_after_kickoff=True)
