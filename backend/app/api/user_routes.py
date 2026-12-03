@@ -1,14 +1,14 @@
 """User-scoped saved matches and in-app notification preferences/read receipts."""
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import Match, Team, Competition
 from app.sports.platform_models import UserNotification
-from app.user_models import User, SavedMatch, NotificationPreference, NotificationRead
-from app.api.auth_routes import get_current_user, require_admin
+from app.user_models import User, SavedMatch, NotificationPreference, NotificationRead, UserSession, SecurityAuditEvent
+from app.api.auth_routes import get_current_user, require_admin, _verify_password, _hash_value, COOKIE_NAME
 
 router = APIRouter(prefix="/api/v1", tags=["account-data"])
 
@@ -160,3 +160,42 @@ def list_users(limit: int = 100, db: Session = Depends(get_db),
     return [{"id": row.id, "email": row.email, "role": row.role,
         "is_active": row.is_active, "created_at": row.created_at,
         "last_login_at": row.last_login_at} for row in rows]
+
+
+class AccountDeleteRequest(BaseModel):
+    password: str
+
+@router.get("/account/export")
+def export_account_data(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    saved = db.query(SavedMatch).filter_by(user_id=user.id).all()
+    prefs = db.query(NotificationPreference).filter_by(user_id=user.id).first()
+    reads = db.query(NotificationRead).filter_by(user_id=user.id).all()
+    own_notifications = db.query(UserNotification).filter_by(user_id=user.id).all()
+    audit = db.query(SecurityAuditEvent).filter_by(user_id=user.id).order_by(SecurityAuditEvent.created_at.desc()).limit(500).all()
+    return {
+        "exported_at": _now().isoformat(),
+        "account": {"id": user.id, "email": user.email, "role": user.role, "created_at": user.created_at, "last_login_at": user.last_login_at},
+        "saved_matches": [{"match_id": x.match_id, "created_at": x.created_at} for x in saved],
+        "notification_preferences": _preference_dict(prefs) if prefs else None,
+        "notification_reads": [{"notification_id": x.notification_id, "read_at": x.read_at} for x in reads],
+        "notifications_created": [{"id": x.id, "match_id": x.match_id, "type": x.notification_type, "title": x.title, "body": x.body, "created_at": x.created_at} for x in own_notifications],
+        "security_events": [{"event_type": x.event_type, "created_at": x.created_at} for x in audit],
+    }
+
+@router.delete("/account")
+def delete_account(payload: AccountDeleteRequest, db: Session = Depends(get_db),
+                   user: User = Depends(get_current_user), *, response: Response):
+    if not _verify_password(payload.password, user.password_hash):
+        raise HTTPException(401, detail="password confirmation failed")
+    db.query(UserSession).filter_by(user_id=user.id).delete(synchronize_session=False)
+    db.query(SavedMatch).filter_by(user_id=user.id).delete(synchronize_session=False)
+    db.query(NotificationPreference).filter_by(user_id=user.id).delete(synchronize_session=False)
+    db.query(NotificationRead).filter_by(user_id=user.id).delete(synchronize_session=False)
+    db.query(UserNotification).filter_by(user_id=user.id).delete(synchronize_session=False)
+    db.query(SecurityAuditEvent).filter_by(user_id=user.id).delete(synchronize_session=False)
+    db.add(SecurityAuditEvent(user_id=None, event_type="account.deleted",
+        email_key=_hash_value(user.email), ip_key=None, created_at=_now()))
+    db.delete(user)
+    db.commit()
+    response.delete_cookie(COOKIE_NAME, path="/", httponly=True)
+    return {"deleted": True}

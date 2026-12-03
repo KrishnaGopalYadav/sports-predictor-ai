@@ -163,9 +163,9 @@ def me(user: User = Depends(get_current_user)):
     return {"id": user.id, "email": user.email, "role": user.role}
 
 @router.post("/logout")
-def logout(authorization: str | None = Header(default=None),
-    session_cookie: str | None = Cookie(default=None, alias=COOKIE_NAME), response: Response = None,
-    db: Session = Depends(get_db), user: User = Depends(get_current_user), request: Request = None):
+def logout(authorization: str | None = Header(default=None), db: Session = Depends(get_db),
+    user: User = Depends(get_current_user), session_cookie: str | None = Cookie(default=None, alias=COOKIE_NAME),
+    response: Response = None, request: Request = None):
     token = session_cookie or (authorization[7:].strip() if authorization and authorization.startswith("Bearer ") else "")
     row = db.query(UserSession).filter_by(user_id=user.id, token_hash=_hash_value(token), revoked_at=None).first()
     if row:
