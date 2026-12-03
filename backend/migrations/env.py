@@ -6,7 +6,7 @@ from app.database import Base
 from app import models  # noqa: F401
 from app.sports import models as sport_models  # noqa: F401
 from app.sports import learning_models  # noqa: F401
-from app.sports import feature_models, backtest_models, evidence_models  # noqa: F401
+from app.sports import feature_models, backtest_models, evidence_models, platform_models  # noqa: F401
 
 config = context.config
 if config.config_file_name:
