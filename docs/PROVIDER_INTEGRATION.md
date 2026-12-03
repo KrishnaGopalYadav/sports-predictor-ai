@@ -127,3 +127,19 @@ Ball and event IDs are stored as immutable provider event IDs. A separate score-
 The worker uses polling, not provider push/webhooks. Provider update timestamps are used where available; otherwise snapshot time is the local observation time. Live probabilities remain experimental and uncalibrated. Provider subscription coverage and rate limits determine actual match coverage and polling cadence.
 
 Official references: [Cricket scoreboards and balls](https://docs.sportmonks.com/v2/cricket-api/relationships/scoreboards), [Football in-play livescores](https://docs.sportmonks.com/v3/endpoints-and-entities/endpoints/livescores/get-inplay-livescores), and [Football CURRENT score schema](https://docs.sportmonks.com/v3/tutorials-and-guides/tutorials/includes/scores).
+
+
+## Completed Sportmonks scorecards
+
+The worker periodically looks for completed Sportmonks fixtures whose structured result rows have not yet been stored. It fetches the final fixture detail and passes normalized data into the same completed-result endpoint used by other providers.
+
+- Cricket: innings totals, batting and bowling player rows, legal balls, extras and winner/no-result mapping.
+- Football: CURRENT home/away scores and player lineup details for minutes, goals, assists, shots, shots on target, accurate passes, tackles and saves.
+- Existing match/team/player records are updated through the shared result persistence path. Once a scorecard is stored, the worker does not fetch it again on every poll.
+- A result refresh job is queued after scorecard persistence. Post-match evaluation is queued only when a saved prediction exists and the result is valid for that sport's outcome classes.
+
+The worker's cadence is controlled by `RESULT_POLL_SECONDS` (default 3600). It scans completed matches in descending date order and continues past already-enriched recent fixtures so older missing scorecards are not starved.
+
+Cricket draws/no-results are not converted into a false home/away win. The current cricket prediction/evaluation classes are binary, so a drawn or no-result match is retained as such and excluded from binary prediction scoring. Provider-revised DLS targets and complete historical scorecard coverage depend on the subscription response.
+
+Official references: [Cricket fixture includes and nested scorecards](https://docs.sportmonks.com/v2/cricket-api/our-api/fixtures/get-all-fixtures), [Cricket scoreboards](https://docs.sportmonks.com/v2/cricket-api/relationships/scoreboards), [Football fixture details](https://docs.sportmonks.com/v3/endpoints-and-entities/endpoints/fixtures/get-fixture-by-id), and [Football player fixture statistics](https://docs.sportmonks.com/v3/tutorials-and-guides/tutorials/statistics/fixture-statistics).
