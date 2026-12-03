@@ -103,25 +103,44 @@ class TimeAwareFeatureTests(unittest.TestCase):
         target=Match(sport=Sport.football,home_team_id=self.home.id,away_team_id=self.away.id,
             scheduled_at=now+timedelta(days=7),status=MatchStatus.scheduled)
         self.db.add(target); self.db.commit()
-        evidence=ingest_evidence(self.db,{
-            "match_id":target.id,"evidence_type":"player_availability","subject_type":"team",
-            "subject_key":str(self.home.id),"value":{"status":"injured"},
-            "source_name":"official-club-report","published_at":(now-timedelta(days=1)).isoformat(),
-            "observed_at":(now-timedelta(days=1)).isoformat(),"expires_at":(now+timedelta(days=14)).isoformat(),
-            "confidence":0.95,
-        })
-        self.db.commit()
-        verified=verify_evidence(self.db,evidence["id"])
-        self.db.commit()
-        before_verification=build_match_features(self.db,target.id,feature_set_version="team-form-v3",
-            as_of=verified["verified_at"]-timedelta(seconds=1))
-        self.assertEqual(before_verification["context"]["evidence_count"],0)
-        after_verification=build_match_features(self.db,target.id,feature_set_version="team-form-v3",
-            as_of=verified["verified_at"]+timedelta(seconds=1))
-        self.assertEqual(after_verification["context"]["home_absence_score"],1.0)
-        self.assertGreater(after_verification["context"]["home_availability_coverage"],0)
-        self.assertEqual(after_verification["context"]["away_absence_score"],0.0)
-        self.assertEqual(after_verification["context_evidence"][0]["source_name"],"official-club-report")
+        common={"match_id":target.id,"published_at":(now-timedelta(days=1)).isoformat(),
+            "observed_at":(now-timedelta(days=1)).isoformat(),
+            "expires_at":(now+timedelta(days=14)).isoformat(),"confidence":0.95}
+        submissions=[
+            dict(common,evidence_type="player_availability",subject_type="team",subject_key=str(self.home.id),
+                value={"status":"injured"},source_name="official-club-report"),
+            dict(common,evidence_type="lineup_confirmation",subject_type="team",subject_key=str(self.home.id),
+                value={"status":"confirmed"},source_name="official-lineup"),
+            dict(common,evidence_type="weather",subject_type="match",subject_key=str(target.id),
+                value={"rain_probability":70,"wind_kph":30},source_name="weather-service"),
+            dict(common,evidence_type="toss_result",subject_type="match",subject_key=str(target.id),
+                value={"winner":"home","decision":"bat"},source_name="official-toss"),
+        ]
+        verified=[]
+        for submission in submissions:
+            item=ingest_evidence(self.db,submission)
+            self.db.commit()
+            verified.append(verify_evidence(self.db,item["id"]))
+            self.db.commit()
+        before=min(item["verified_at"] for item in verified)-timedelta(seconds=1)
+        after=max(item["verified_at"] for item in verified)+timedelta(seconds=1)
+        before_features=build_match_features(self.db,target.id,feature_set_version="team-form-v3",as_of=before)
+        self.assertEqual(before_features["context"]["evidence_count"],0)
+        after_features=build_match_features(self.db,target.id,feature_set_version="team-form-v3",as_of=after)
+        context=after_features["context"]
+        self.assertEqual(context["home_absence_score"],1.0)
+        self.assertGreater(context["home_availability_coverage"],0)
+        self.assertEqual(context["away_absence_score"],0.0)
+        self.assertEqual(context["home_lineup_confirmed"],1.0)
+        self.assertEqual(context["home_lineup_known"],1.0)
+        self.assertEqual(context["rain_probability"],0.7)
+        self.assertEqual(context["wind_kph"],30.0)
+        self.assertEqual(context["weather_known"],1.0)
+        self.assertEqual(context["toss_winner_home"],1.0)
+        self.assertEqual(context["toss_decision_bat"],1.0)
+        self.assertEqual(context["toss_known"],1.0)
+        self.assertEqual(context["evidence_count"],4)
+        self.assertEqual(len(after_features["context_evidence"]),4)
 
     def test_explicit_prediction_as_of_excludes_later_completed_matches(self):
         now=datetime.now(timezone.utc)
