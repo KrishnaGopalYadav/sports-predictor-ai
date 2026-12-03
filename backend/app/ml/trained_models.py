@@ -53,6 +53,20 @@ def _metrics(probabilities,labels):
         losses.append(-math.log(max(eps,p[y]))); briers.append(sum((p[c]-(1 if c==y else 0))**2 for c in range(len(p))))
     return sum(losses)/len(losses),sum(briers)/len(briers)
 
+def _calibrate_temperature(rows,means,scales,w,b):
+    """Choose a softmax temperature on a separate chronological calibration window."""
+    labels=[row[2] for row in rows]
+    best=None
+    for step in range(51):
+        temperature=0.5+step*0.05
+        probabilities=[_predict(row[1],means,scales,w,b,temperature) for row in rows]
+        logloss,brier=_metrics(probabilities,labels)
+        candidate=(logloss,brier,abs(temperature-1.0),temperature)
+        if best is None or candidate<best:
+            best=candidate
+    return best[3],best[0],best[1]
+
+
 def train_candidate(db,sport):
     if sport not in ("cricket","football"): raise ValueError("sport must be cricket or football")
     matches=db.query(Match).filter(Match.sport==sport,Match.status==MatchStatus.completed).order_by(Match.scheduled_at.asc(),Match.id.asc()).all()
