@@ -9,6 +9,8 @@ from app.models import Match, MatchStatus, Sport, Team, Competition, Prediction,
 from app.sports.models import CricketInnings, CricketBattingPerformance, CricketBowlingPerformance, FootballMatchStat, FootballPlayerMatchStat
 from app.sports.platform_models import ProviderSync, LiveEvent, LiveMatchState, LivePredictionSnapshot, LivePredictionEvaluation, ResearchDocument, ResearchChunk, BackgroundJob, UserNotification
 from app.ml.live_evaluation import evaluate_live_predictions
+from app.api.auth_routes import require_admin
+from app.user_models import User
 
 router = APIRouter(prefix="/api/v1", tags=["fixtures", "live", "research", "jobs", "notifications"])
 
@@ -111,7 +113,7 @@ def _persist_completed_stats(db,match,data):
     return {"match_id":match.id,"sport":sport.value,"status":"completed","result":match.result}
 
 @router.post("/providers/fixtures/sync")
-def sync_fixtures(payload: dict, x_ingestion_token: str | None = Header(default=None), db: Session = Depends(get_db)):
+def sync_fixtures(payload: dict, x_ingestion_token: str | None = Header(default=None), db: Session = Depends(get_db), admin: User = Depends(require_admin)):
     _guard(x_ingestion_token)
     provider, sport_value, fixtures = str(payload.get("provider","")).strip(), payload.get("sport"), payload.get("fixtures")
     if not provider or sport_value not in ("cricket","football") or not isinstance(fixtures,list):
@@ -249,7 +251,7 @@ def _live_probs(sport, state, prior=None):
     return _blend_live_with_prior(score_probabilities, prior)
 
 @router.post("/matches/{match_id}/results")
-def ingest_completed_result(match_id:int,payload:dict,x_ingestion_token:str|None=Header(default=None),db:Session=Depends(get_db)):
+def ingest_completed_result(match_id:int,payload:dict,x_ingestion_token:str|None=Header(default=None),db:Session=Depends(get_db),admin: User = Depends(require_admin)):
     _guard(x_ingestion_token)
     match=db.get(Match,match_id)
     if match is None: raise HTTPException(404,detail="match not found")
@@ -274,7 +276,7 @@ def ingest_completed_result(match_id:int,payload:dict,x_ingestion_token:str|None
     return result
 
 @router.post("/matches/{match_id}/live/events")
-def ingest_live_events(match_id:int,payload:dict,x_ingestion_token:str|None=Header(default=None),db:Session=Depends(get_db)):
+def ingest_live_events(match_id:int,payload:dict,x_ingestion_token:str|None=Header(default=None),db:Session=Depends(get_db),admin: User = Depends(require_admin)):
     _guard(x_ingestion_token)
     match=db.get(Match,match_id)
     if match is None: raise HTTPException(404,detail="match not found")
@@ -354,7 +356,7 @@ def get_live_match(match_id:int,db:Session=Depends(get_db)):
                       if latest and fresh else None)}
 
 @router.post("/matches/{match_id}/live/evaluate")
-def evaluate_match_live_predictions(match_id: int, db: Session = Depends(get_db)):
+def evaluate_match_live_predictions(match_id: int, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
     try:
         result = evaluate_live_predictions(db, match_id)
         db.commit()
@@ -448,7 +450,7 @@ def _tokens(text): return re.findall(r"[a-z0-9]{2,}",text.lower())
 
 
 @router.post("/matches/{match_id}/evidence")
-def create_match_evidence(match_id: int, payload: dict, db: Session = Depends(get_db)):
+def create_match_evidence(match_id: int, payload: dict, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
     data = dict(payload)
     data["match_id"] = match_id
     try:
@@ -465,7 +467,7 @@ def create_match_evidence(match_id: int, payload: dict, db: Session = Depends(ge
 
 @router.post("/evidence/{evidence_id}/verify")
 def verify_match_evidence(evidence_id: int, verified_by: str = "local_researcher",
-                          db: Session = Depends(get_db)):
+                          db: Session = Depends(get_db), admin: User = Depends(require_admin)):
     try:
         result = verify_evidence(db, evidence_id, verified_by)
         db.commit()
@@ -480,7 +482,7 @@ def verify_match_evidence(evidence_id: int, verified_by: str = "local_researcher
 
 
 @router.get("/evidence/review-queue")
-def get_evidence_review_queue(status: str = "pending", limit: int = 100, db: Session = Depends(get_db)):
+def get_evidence_review_queue(status: str = "pending", limit: int = 100, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
     try:
         return {"status": status, "items": evidence_review_queue(db, status, limit)}
     except ValueError as exc:
@@ -489,7 +491,7 @@ def get_evidence_review_queue(status: str = "pending", limit: int = 100, db: Ses
 
 @router.post("/evidence/{evidence_id}/resolve")
 def resolve_match_evidence(evidence_id: int, decision: str, reviewed_by: str = "local_researcher",
-                           db: Session = Depends(get_db)):
+                           db: Session = Depends(get_db), admin: User = Depends(require_admin)):
     try:
         result = resolve_conflicted_evidence(db, evidence_id, decision, reviewed_by)
         db.commit()
@@ -515,7 +517,7 @@ def list_match_evidence(match_id: int, as_of: str | None = None, db: Session = D
 
 
 @router.post("/research/documents")
-def add_research_document(payload:dict,db:Session=Depends(get_db)):
+def add_research_document(payload:dict,db:Session=Depends(get_db), admin: User = Depends(require_admin)):
     sport,title,source,content=payload.get("sport"),str(payload.get("title","")).strip(),str(payload.get("source_name","")).strip(),str(payload.get("content","")).strip()
     if sport not in ("cricket","football") or not title or not source or len(content)<40:
         raise HTTPException(422,detail="sport, title, source_name and content (>=40 chars) required")
@@ -623,7 +625,7 @@ def answer_research(payload:dict,db:Session=Depends(get_db)):
             for i,r in enumerate(retrieved["results"])]}
 
 @router.post("/jobs")
-def enqueue_job(payload:dict,db:Session=Depends(get_db)):
+def enqueue_job(payload:dict,db:Session=Depends(get_db), admin: User = Depends(require_admin)):
     kind=str(payload.get("job_type","")).strip()
     allowed={"fixture_sync","live_refresh","post_match_evaluation","model_training","research_ingestion","notification_dispatch"}
     if kind not in allowed: raise HTTPException(422,detail="unsupported job_type")
@@ -633,29 +635,13 @@ def enqueue_job(payload:dict,db:Session=Depends(get_db)):
     return {"job_id":row.id,"status":"queued"}
 
 @router.get("/jobs")
-def list_jobs(limit:int=50,db:Session=Depends(get_db)):
+def list_jobs(limit:int=50,db:Session=Depends(get_db), admin: User = Depends(require_admin)):
     if not 1<=limit<=200: raise HTTPException(422,detail="limit must be 1..200")
     rows=db.query(BackgroundJob).order_by(BackgroundJob.created_at.desc()).limit(limit).all()
     return [{"id":r.id,"job_type":r.job_type,"status":r.status,"attempts":r.attempts,"available_at":r.available_at,"last_error":r.last_error} for r in rows]
 
-@router.get("/notifications")
-def list_notifications(unread_only:bool=False,limit:int=50,db:Session=Depends(get_db)):
-    q=db.query(UserNotification)
-    if unread_only: q=q.filter(UserNotification.read_at.is_(None))
-    return [{"id":r.id,"match_id":r.match_id,"type":r.notification_type,"title":r.title,"body":r.body,
-        "payload":json.loads(r.payload),"read_at":r.read_at,"created_at":r.created_at}
-        for r in q.order_by(UserNotification.created_at.desc()).limit(max(1,min(limit,200))).all()]
-
-@router.post("/notifications/{notification_id}/read")
-def mark_notification_read(notification_id:int,db:Session=Depends(get_db)):
-    row=db.get(UserNotification,notification_id)
-    if row is None: raise HTTPException(404,detail="notification not found")
-    row.read_at=datetime.now(timezone.utc); db.commit()
-    return {"id":row.id,"read":True}
-
-
 @router.get("/providers/status")
-def provider_status(db: Session = Depends(get_db)):
+def provider_status(db: Session = Depends(get_db), admin: User = Depends(require_admin)):
     """Report feed configuration and observed freshness without exposing credentials."""
     now = datetime.now(timezone.utc)
     providers = []
