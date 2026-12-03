@@ -77,7 +77,7 @@ def require_admin(user: User = Depends(get_current_user)) -> User:
 @router.post("/register", status_code=201)
 def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     email = str(payload.email).strip().lower()
-    if not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", email):
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         raise HTTPException(422, detail="a valid email address is required")
     if db.query(User).filter_by(email=email).first():
         raise HTTPException(409, detail="an account with this email already exists")
@@ -91,6 +91,8 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
 @router.post("/login")
 def login(payload: LoginRequest, db: Session = Depends(get_db)):
     email = str(payload.email).strip().lower()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise HTTPException(422, detail="a valid email address is required")
     user = db.query(User).filter_by(email=email).first()
     if user is None or not _verify_password(payload.password, user.password_hash):
         raise HTTPException(401, detail="email or password is incorrect")
