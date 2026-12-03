@@ -7,7 +7,8 @@ from app.database import get_db
 from app.sports.evidence import ingest_evidence, verify_evidence, evidence_as_of, evidence_review_queue, resolve_conflicted_evidence
 from app.models import Match, MatchStatus, Sport, Team, Competition, Prediction, Player
 from app.sports.models import CricketInnings, CricketBattingPerformance, CricketBowlingPerformance, FootballMatchStat, FootballPlayerMatchStat
-from app.sports.platform_models import ProviderSync, LiveEvent, LiveMatchState, LivePredictionSnapshot, ResearchDocument, ResearchChunk, BackgroundJob, UserNotification
+from app.sports.platform_models import ProviderSync, LiveEvent, LiveMatchState, LivePredictionSnapshot, LivePredictionEvaluation, ResearchDocument, ResearchChunk, BackgroundJob, UserNotification
+from app.ml.live_evaluation import evaluate_live_predictions
 
 router = APIRouter(prefix="/api/v1", tags=["fixtures", "live", "research", "jobs", "notifications"])
 
@@ -351,6 +352,74 @@ def get_live_match(match_id:int,db:Session=Depends(get_db)):
                        "pre_match_prior_used":bool(prior_record),
                        "pre_match_prediction_id":prior_record.get("prediction_id") if prior_record else None}
                       if latest and fresh else None)}
+
+@router.post("/matches/{match_id}/live/evaluate")
+def evaluate_match_live_predictions(match_id: int, db: Session = Depends(get_db)):
+    try:
+        result = evaluate_live_predictions(db, match_id)
+        db.commit()
+        return result
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(404, detail=str(exc))
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(409, detail=str(exc))
+
+
+@router.get("/matches/{match_id}/live/evaluations")
+def list_match_live_evaluations(match_id: int, db: Session = Depends(get_db)):
+    if db.get(Match, match_id) is None:
+        raise HTTPException(404, detail="match not found")
+    rows = db.query(LivePredictionEvaluation).filter_by(match_id=match_id).order_by(
+        LivePredictionEvaluation.evaluated_at.asc(), LivePredictionEvaluation.id.asc()
+    ).all()
+    return {"match_id": match_id, "count": len(rows), "evaluations": [{
+        "snapshot_id": row.snapshot_id, "model_version": row.model_version,
+        "actual_result": row.actual_result, "predicted_result": row.predicted_result,
+        "confidence": row.confidence, "log_loss": row.log_loss,
+        "brier_score": row.brier_score, "evaluated_at": row.evaluated_at,
+    } for row in rows]}
+
+
+@router.get("/live/evaluations/summary")
+def live_evaluation_summary(sport: str | None = None, model_version: str | None = None,
+                            limit: int = 5000, db: Session = Depends(get_db)):
+    if sport not in (None, "cricket", "football"):
+        raise HTTPException(422, detail="sport must be cricket or football")
+    query = db.query(LivePredictionEvaluation)
+    if sport:
+        query = query.filter(LivePredictionEvaluation.sport == sport)
+    if model_version:
+        query = query.filter(LivePredictionEvaluation.model_version == model_version)
+    rows = query.order_by(LivePredictionEvaluation.evaluated_at.desc(),
+        LivePredictionEvaluation.id.desc()).limit(max(1, min(int(limit), 20000))).all()
+    grouped = {}
+    buckets = [{"range": f"{i/5:.1f}-{(i+1)/5:.1f}", "count": 0, "correct": 0,
+                "confidence_sum": 0.0} for i in range(5)]
+    for row in rows:
+        group = grouped.setdefault(row.model_version, {"count": 0, "log_loss_sum": 0.0, "brier_sum": 0.0})
+        group["count"] += 1
+        group["log_loss_sum"] += row.log_loss
+        group["brier_sum"] += row.brier_score
+        bucket_index = min(4, max(0, int(row.confidence * 5)))
+        bucket = buckets[bucket_index]
+        bucket["count"] += 1
+        bucket["correct"] += int(row.predicted_result == row.actual_result)
+        bucket["confidence_sum"] += row.confidence
+    by_model = [{
+        "model_version": version, "count": values["count"],
+        "log_loss": values["log_loss_sum"] / values["count"],
+        "brier_score": values["brier_sum"] / values["count"],
+    } for version, values in sorted(grouped.items())]
+    calibration = [{
+        "range": item["range"], "count": item["count"],
+        "accuracy": item["correct"] / item["count"] if item["count"] else None,
+        "mean_confidence": item["confidence_sum"] / item["count"] if item["count"] else None,
+    } for item in buckets]
+    return {"sport": sport, "model_version_filter": model_version, "count": len(rows),
+        "by_model": by_model, "confidence_buckets": calibration,
+        "note": "Observed historical live snapshots only; this is not a calibrated probability guarantee."}
 
 def _chunks(text,size=900,overlap=120):
     clean=re.sub(r"\s+"," ",text).strip(); out=[]; start=0
