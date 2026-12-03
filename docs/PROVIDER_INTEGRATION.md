@@ -116,3 +116,14 @@ The direct API adapter uses Sportmonks' documented endpoints and response shapes
 - Football date windows are kept below the provider's 100-day maximum.
 
 Review the current provider terms, competition coverage, rate limits and storage/derived-use rights before using this adapter beyond private testing.
+
+
+## Sportmonks live ingestion
+
+When `SPORTMONKS_API_TOKEN` is set, the worker polls Cricket API v2 livescores (including innings runs, balls, batting, bowling and lineup data) and Football API v3 in-play livescores (participants, events, state, scores and periods). Provider fixture IDs are reconciled to previously synced matches using the stable `sportmonks_cricket:<id>` / `sportmonks_football:<id>` external identity. Unknown live fixtures are not auto-created; run fixture sync first.
+
+Ball and event IDs are stored as immutable provider event IDs. A separate score-snapshot event advances the current state. The existing deduplication, out-of-order protection, live prediction snapshot and notification pipeline is reused. Football scores are read only from the provider's `CURRENT` score entries and explicit home/away labels; period totals are not summed. Cricket chase targets use an explicit provider target when available, otherwise the prior innings total plus one. This fallback does not model DLS revisions. Missing values remain missing rather than being guessed.
+
+The worker uses polling, not provider push/webhooks. Provider update timestamps are used where available; otherwise snapshot time is the local observation time. Live probabilities remain experimental and uncalibrated. Provider subscription coverage and rate limits determine actual match coverage and polling cadence.
+
+Official references: [Cricket scoreboards and balls](https://docs.sportmonks.com/v2/cricket-api/relationships/scoreboards), [Football in-play livescores](https://docs.sportmonks.com/v3/endpoints-and-entities/endpoints/livescores/get-inplay-livescores), and [Football CURRENT score schema](https://docs.sportmonks.com/v3/tutorials-and-guides/tutorials/includes/scores).

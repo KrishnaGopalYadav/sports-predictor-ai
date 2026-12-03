@@ -448,13 +448,13 @@ def provider_status(db: Session = Depends(get_db)):
                 "last_records_seen": latest_fixture.records_seen if latest_fixture else 0,
             },
             "live": {
-                "configured": bool(live_url),
+                "configured": bool(live_url or sportmonks_configured),
                 "token_configured": token_configured,
                 "last_event_received_at": latest_live.received_at if latest_live else None,
                 "age_seconds": live_age,
                 "status": ("fresh" if live_age is not None and live_age <= 300
                            else "stale" if live_age is not None
-                           else "configured_no_active_feed_data" if live_url else "not_configured"),
+                           else "configured_no_active_feed_data" if (live_url or sportmonks_configured) else "not_configured"),
             },
         })
     research_url = os.getenv("RESEARCH_FEED_URL", "").strip()

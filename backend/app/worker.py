@@ -50,12 +50,56 @@ def poll_fixtures(db,sport=None):
 
 def poll_live(db,sport=None):
     from app.api.platform_routes import ingest_live_events
+    token=os.getenv("SPORTMONKS_API_TOKEN","").strip()
+    active_from_provider=0
+    events_ingested=0
+    configured=0
+    if token:
+        from app.ingestion.sportmonks import SportmonksClient, fetch_cricket_livescores, fetch_football_livescores
+        client=SportmonksClient(token)
+        codes=["cricket","football"] if sport is None else [sport]
+        for code in codes:
+            if code=="cricket":
+                fixtures=fetch_cricket_livescores(client)
+                provider="sportmonks_cricket"
+            elif code=="football":
+                fixtures=fetch_football_livescores(client)
+                provider="sportmonks_football"
+            else:
+                continue
+            configured+=1
+            for fixture in fixtures:
+                match=db.query(Match).filter_by(sport=code,external_id=f"{provider}:{fixture['external_id']}").first()
+                if match is None:
+                    continue
+                active_from_provider+=1
+                if fixture.get("status")=="completed":
+                    match.status=MatchStatus.completed
+                    continue
+                if fixture.get("status")=="cancelled":
+                    match.status=MatchStatus.cancelled
+                    continue
+                match.status=MatchStatus.live
+                events=fixture.get("events") or []
+                if events:
+                    ingest_live_events(match.id,{"provider":provider,"events":events,"stale_after_seconds":45},
+                        os.getenv("INGESTION_API_TOKEN"),db)
+                    events_ingested+=len(events)
+                else:
+                    db.commit()
     query=db.query(Match).filter(Match.status==MatchStatus.live)
     if sport: query=query.filter(Match.sport==sport)
-    matches=query.all(); updated=configured=0
+    matches=query.all()
     for match in matches:
-        code=match.sport.value; prefix=code.upper(); template=os.getenv(prefix+"_LIVE_FEED_URL_TEMPLATE","")
-        if not template: continue
+        code=match.sport.value
+        # Sportmonks owns its live feed when a token is configured; do not also
+        # replay a second provider into the same match state.
+        if token and match.external_id and match.external_id.startswith(f"sportmonks_{code}:"):
+            continue
+        prefix=code.upper()
+        template=os.getenv(prefix+"_LIVE_FEED_URL_TEMPLATE","")
+        if not template:
+            continue
         configured+=1
         url=template.replace("{match_id}",str(match.id)).replace("{external_id}",str(match.external_id or ""))
         data=_fetch_json(url,os.getenv(prefix+"_PROVIDER_TOKEN",""))
@@ -63,9 +107,9 @@ def poll_live(db,sport=None):
             ingest_live_events(match.id,{"provider":os.getenv(prefix+"_PROVIDER_NAME",code+"_normalized_feed"),
                 "events":data["events"],"stale_after_seconds":int(data.get("stale_after_seconds",30))},
                 os.getenv("INGESTION_API_TOKEN"),db)
-            updated+=len(data["events"])
-    if matches and not configured: raise RuntimeError("live matches exist but no *_LIVE_FEED_URL_TEMPLATE is configured")
-    return {"active_matches":len(matches),"events_ingested":updated}
+            events_ingested+=len(data["events"])
+    return {"active_matches":max(active_from_provider,len(matches)),"events_ingested":events_ingested,
+            "provider_configured":configured>0}
 
 def poll_research(db):
     from app.api.platform_routes import add_research_document
