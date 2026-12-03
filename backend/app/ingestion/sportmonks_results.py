@@ -129,6 +129,8 @@ def normalize_football_result(fixture: dict[str, Any]) -> dict[str, Any]:
         str((item.get("meta") or {}).get("location", "")).lower(): str(item.get("name"))
         for item in participants if item.get("name")
     }
+    team_names_by_id = {str(item.get("id")): str(item.get("name"))
+        for item in participants if item.get("id") is not None and item.get("name")}
     if not names.get("home") or not names.get("away"):
         raise ValueError("completed football fixture requires home and away participants")
     scores: dict[str, int] = {}
@@ -151,7 +153,7 @@ def normalize_football_result(fixture: dict[str, Any]) -> dict[str, Any]:
     for lineup in _items(fixture.get("lineups")):
         player = _object(lineup.get("player"))
         player_name = _player_name(player, ("display_name", "common_name", "fullname", "name"))
-        team_name = names.get(str(lineup.get("team_id", "")))
+        team_name = team_names_by_id.get(str(lineup.get("team_id", "")))
         if not player_name or not team_name:
             continue
         stats: dict[str, Any] = {"player_name": player_name, "team_name": team_name}
