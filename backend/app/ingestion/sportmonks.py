@@ -299,6 +299,11 @@ def _football_state(fixture: dict[str, Any]) -> dict[str, Any]:
     minute = _number(fixture.get("minute"))
     if minute is None and periods:
         minute = max((_number(p.get("minutes")) or 0 for p in periods), default=0)
+    if minute is None:
+        valid_minutes = [_number(event.get("minute")) for event in _items(fixture.get("events"))]
+        valid_minutes = [value for value in valid_minutes if value is not None]
+        if valid_minutes:
+            minute = max(valid_minutes)
     if minute is not None:
         state["minute"] = minute
     return state
@@ -331,7 +336,7 @@ def normalize_football_live_fixture(fixture: dict[str, Any]) -> dict[str, Any]:
             },
         })
     snapshot = {
-        "external_event_id": "score:" + str(fixture.get("updated_at") or json.dumps(state, sort_keys=True)),
+        "external_event_id": "score:" + hashlib.sha256(json.dumps({"updated_at": fixture.get("updated_at"), "state": state}, sort_keys=True).encode()).hexdigest()[:24],
         "sequence_no": int(minute or 0),
         "event_type": "score_snapshot",
         "occurred_at": _event_time(fixture, None),
@@ -382,6 +387,11 @@ def _cricket_state(fixture: dict[str, Any]) -> dict[str, Any]:
     if balls_used is not None and total_overs is not None:
         state["balls_remaining"] = max(0, int(total_overs * 6) - balls_used)
     target = _number(fixture.get("target") or current.get("target"))
+    if target is None and len(innings) > 1 and batting_team:
+        previous_scores = [_number(row.get("score", row.get("total"))) for row in innings[:-1]]
+        completed_totals = [value for value in previous_scores if value is not None]
+        if completed_totals:
+            target = max(completed_totals) + 1
     if target is not None: state["target"] = int(target)
     return state
 
@@ -412,7 +422,7 @@ def normalize_cricket_live_fixture(fixture: dict[str, Any]) -> dict[str, Any]:
             },
         })
     snapshot = {
-        "external_event_id": "score:" + str(fixture.get("updated_at") or json.dumps(state, sort_keys=True)),
+        "external_event_id": "score:" + hashlib.sha256(json.dumps({"updated_at": fixture.get("updated_at"), "state": state}, sort_keys=True).encode()).hexdigest()[:24],
         "sequence_no": len(balls),
         "event_type": "score_snapshot",
         "occurred_at": _event_time(fixture, None),
