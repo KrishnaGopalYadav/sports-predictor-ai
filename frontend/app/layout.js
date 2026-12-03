@@ -3,6 +3,7 @@ import Link from "next/link";
 import PwaRegister from "./pwa-register";
 import DesktopUpdates from "./desktop-updates";
 import MobileUpdates from "./mobile-updates";
+import {AuthProvider,AuthNav} from "../components/AuthProvider";
 
 export const viewport = { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: "#14251e" };
 export const metadata = {
@@ -16,6 +17,9 @@ export const metadata = {
 
 export default function RootLayout({ children }) {
   return <html lang="en"><body><PwaRegister /><DesktopUpdates /><MobileUpdates />
-    <nav className="platform-nav"><Link href="/">Overview</Link><Link href="/fixtures">Fixtures</Link><Link href="/live">Live centre</Link><Link href="/research">Research / RAG</Link><Link href="/models">Model lab</Link><Link href="/players">Players</Link><Link href="/operations">Operations</Link></nav>
-    {children}</body></html>;
+    <AuthProvider>
+      <nav className="platform-nav"><Link href="/">Overview</Link><Link href="/fixtures">Fixtures</Link><Link href="/live">Live centre</Link><Link href="/research">Research / RAG</Link><Link href="/models">Model lab</Link><Link href="/players">Players</Link><Link href="/operations">Operations</Link><AuthNav /></nav>
+      {children}
+    </AuthProvider>
+  </body></html>;
 }
