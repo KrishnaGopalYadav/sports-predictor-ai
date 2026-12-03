@@ -168,3 +168,15 @@ Newly trained candidates use `team-form-v2`, which retains the previous strictly
 Every venue/competition feature is computed only from completed matches strictly before the target scheduled time. All additional source match IDs are included in the feature snapshot's provenance list and cutoff. Missing venue/competition history stays null in the snapshot and is mapped to zero only at the model-vector boundary, alongside explicit coverage counts.
 
 The feature version is incremented rather than mutating old snapshots. Existing `team-form-v1` champions remain loadable and are served with their original 12-feature vector; new candidates use v2. This avoids silently changing the meaning or dimensionality of an already-promoted model.
+
+
+## Experimental player forecasts v2
+
+The player forecast endpoint now estimates rates per opportunity rather than averaging raw counts per appearance:
+- Cricket batting: runs/fours/sixes per ball faced.
+- Cricket bowling: wickets/runs conceded per legal ball.
+- Football: goals/assists/shots/shots-on-target/tackles/saves/passes completed per minute played.
+
+Recent appearances receive exponential decay weights (five-appearance half-life). Player-specific rates are shrunk toward the prior completed-match peer rate in the target competition when available, using a fixed prior exposure (120 balls for cricket or 900 minutes for football). Expected exposure defaults to the player's recency-weighted historical exposure and can be supplied for the target match. The response reports the player rate, peer prior, effective sample size, exposure and exact source match IDs.
+
+For target fixtures, both the player history and peer prior use only completed matches scheduled strictly before the target. The endpoint still uses Poisson tails for threshold probabilities; these remain experimental and are not calibrated. The fixed shrinkage exposure and decay half-life are transparent heuristics, not fitted hyperparameters. The prior model version remains stored on existing prediction rows; new forecasts use `historical-player-shrinkage-v2`.
