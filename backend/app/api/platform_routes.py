@@ -278,6 +278,8 @@ def ingest_live_events(match_id:int,payload:dict,x_ingestion_token:str|None=Head
                 payload=json.dumps({"provider":provider,"external_event_id":external}),created_at=now))
         if occurred < last: older+=1; continue
         state.update(update); last=occurred
+    prior_record=_pre_match_prediction_prior(db,match)
+    prior=prior_record["probabilities"] if prior_record else None
     if inserted:
         if row is None:
             row=LiveMatchState(match_id=match_id,provider=provider,state_version=1,state=json.dumps(state,sort_keys=True),
@@ -286,8 +288,6 @@ def ingest_live_events(match_id:int,payload:dict,x_ingestion_token:str|None=Head
             row.provider,row.state,row.event_time,row.received_at=provider,json.dumps(state,sort_keys=True),last,now
             row.state_version+=1; row.stale_after_seconds=int(payload.get("stale_after_seconds",row.stale_after_seconds))
         match.status=MatchStatus.live
-        prior_record=_pre_match_prediction_prior(db,match)
-        prior=prior_record["probabilities"] if prior_record else None
         probs=_live_probs(match.sport.value,state,prior)
         model_version="inplay-prior-adjusted-heuristic-v2" if prior_record else "inplay-heuristic-v1"
         if probs:
@@ -306,10 +306,10 @@ def ingest_live_events(match_id:int,payload:dict,x_ingestion_token:str|None=Head
                 feature_snapshot=json.dumps(snapshot_features,sort_keys=True),status="experimental",created_at=now))
     db.commit()
     return {"match_id":match_id,"events_inserted":inserted,"duplicates":duplicates,"out_of_order_events":older,
-        "state_version":row.state_version if row else 0,"probabilities":_live_probs(match.sport.value,state,prior_record["probabilities"] if inserted and prior_record else None),
-        "pre_match_prior_used":bool(prior_record) if inserted else False,
-        "pre_match_prediction_id":prior_record["prediction_id"] if inserted and prior_record else None,
-        "model_status":"experimental_prior_adjusted_not_calibrated" if inserted and prior_record else "experimental_heuristic_not_calibrated"}
+        "state_version":row.state_version if row else 0,"probabilities":_live_probs(match.sport.value,state,prior),
+        "pre_match_prior_used":bool(prior_record),
+        "pre_match_prediction_id":prior_record["prediction_id"] if prior_record else None,
+        "model_status":"experimental_prior_adjusted_not_calibrated" if prior_record else "experimental_heuristic_not_calibrated"}
 
 @router.get("/matches/{match_id}/live")
 def get_live_match(match_id:int,db:Session=Depends(get_db)):
