@@ -62,5 +62,5 @@ export default function Models(){
    })}
   </section>
   {!models.length&&<section className="panel"><p>No trained models for this sport yet. Training requires enough completed matches and supported outcomes.</p></section>}
- </main>
+ </main></AuthGate>
 }
