@@ -245,3 +245,9 @@ New candidates use `team-form-v3`, which extends v2 with verified player availab
 Inference uses the earlier of current prediction time and scheduled kickoff as its evidence cutoff. Chronological training uses each historical target's kickoff as the simulated cutoff. v1 and v2 champions retain their original 12- and 25-feature vectors; v3 uses a 42-feature vector.
 
 Human verification is currently a local research-workspace workflow, not production role-based approval. Do not expose the review endpoints publicly until authentication, authorization and reviewer audit controls are complete. Evidence features remain experimental and require source coverage, feature ablation and calibration validation.
+
+## Fixture synchronization coverage window
+
+The Sportmonks worker synchronizes a rolling date window rather than only looking forward. By default it rechecks the previous 7 days (to recover recently completed or corrected fixtures) and fetches the next 89 days of fixtures. Configure `SPORTMONKS_FIXTURE_LOOKBACK_DAYS` from 0 to 30 and `SPORTMONKS_FIXTURE_HORIZON_DAYS` from 1 to 365. Invalid values fail the sync visibly instead of silently reverting to a different range.
+
+Completed fixtures discovered in the lookback window are marked completed by the fixture sync and are subsequently eligible for the separate completed-scorecard ingestion cycle. The scorecard worker remains idempotent and only imports scorecards that are not already present. This rolling window is a recovery mechanism, not a substitute for a full historical archive: use the permitted Cricsheet/StatsBomb historical loaders and provider-specific historical endpoints for deeper coverage. Provider competition entitlements and date-range limits still apply.
