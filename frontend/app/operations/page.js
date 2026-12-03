@@ -1,5 +1,7 @@
 "use client";
 import {useEffect,useState} from "react";
+import {apiFetch} from "../../lib/api";
+import {AuthGate} from "../../components/AuthProvider";
 const API=process.env.NEXT_PUBLIC_API_BASE_URL||"http://localhost:8000";
 function freshness(value){if(value==="fresh")return "Fresh";if(value==="stale")return "Stale";if(value==="not_configured")return "Not configured";if(value==="configured_never_synced")return "Configured · awaiting first sync";if(value==="configured_no_active_feed_data")return "Configured · no live data yet";if(value==="configured_no_documents")return "Configured · awaiting documents";return value||"Unknown";}
 export default function Operations(){
@@ -7,8 +9,8 @@ export default function Operations(){
  async function load(){
   try{
    const [j,n,p]=await Promise.all([
-    fetch(API+"/api/v1/jobs",{cache:"no-store"}).then(r=>{if(!r.ok)throw Error("Jobs API unavailable");return r.json()}),
-    fetch(API+"/api/v1/notifications?limit=100",{cache:"no-store"}).then(r=>{if(!r.ok)throw Error("Notifications API unavailable");return r.json()}),
+    apiFetch("/api/v1/jobs",{cache:"no-store"}).then(r=>{if(!r.ok)throw Error("Jobs API unavailable");return r.json()}),
+    apiFetch("/api/v1/notifications?limit=100",{cache:"no-store"}).then(r=>{if(!r.ok)throw Error("Notifications API unavailable");return r.json()}),
     fetch(API+"/api/v1/providers/status",{cache:"no-store"}).then(r=>{if(!r.ok)throw Error("Provider status API unavailable");return r.json()})
    ]);
    setJobs(j);setAlerts(unreadOnly?n.filter(item=>!item.read_at):n);setProviders(p);setLastChecked(new Date());setError("");
@@ -16,11 +18,11 @@ export default function Operations(){
  }
  useEffect(()=>{load();const timer=setInterval(load,30000);return()=>clearInterval(timer)},[unreadOnly]);
  async function markRead(id){
-  try{const r=await fetch(API+"/api/v1/notifications/"+id+"/read",{method:"POST"});if(!r.ok)throw Error(await r.text());await load()}
+  try{const r=await apiFetch("/api/v1/notifications/"+id+"/read",{method:"POST"});if(!r.ok)throw Error(await r.text());await load()}
   catch(e){setError(e.message)}
  }
  const unread=alerts.filter(item=>!item.read_at).length;
- return <main className="platform-page">
+ return <AuthGate role="admin"><main className="platform-page">
   <p className="eyebrow">SYSTEM OPERATIONS</p><h1>Data feeds, jobs & notifications</h1>
   <p className="muted">Provider configuration, persisted-data freshness, background jobs and in-app notifications. A fresh timestamp does not certify provider uptime.</p>
   <div className="platform-toolbar"><button className="secondary" onClick={load}>Refresh now</button><small>{lastChecked?"Last checked "+lastChecked.toLocaleTimeString():"Loading status…"}</small></div>
@@ -34,5 +36,5 @@ export default function Operations(){
    <div className="platform-toolbar"><div><h3>Notifications</h3><p className="muted">New alerts are checked automatically every 30 seconds.</p></div><label className="inline-toggle"><input type="checkbox" checked={unreadOnly} onChange={e=>setUnreadOnly(e.target.checked)}/> Unread only</label><b>{unread} unread</b></div>
    {alerts.length?alerts.map(item=><article className={"platform-row notification-item "+(item.read_at?"read":"unread")} key={item.id}><b>{item.title}</b><span>{item.body}</span><small>{item.type} · {new Date(item.created_at).toLocaleString()}</small>{!item.read_at&&<button className="secondary" onClick={()=>markRead(item.id)}>Mark read</button>}</article>):<p>No {unreadOnly?"unread ":""}notifications.</p>}
   </section>
- </main>
+ </main></AuthGate>
 }
