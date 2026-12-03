@@ -21,6 +21,7 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://sports:sports_local_dev@postgres:5432/sports_predictor
       APP_ENV: local
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
     ports:
       - "${API_HOST_PORT:-8000}:8000"
     volumes:
