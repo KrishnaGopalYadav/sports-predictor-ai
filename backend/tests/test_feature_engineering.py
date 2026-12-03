@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
@@ -99,39 +99,40 @@ class TimeAwareFeatureTests(unittest.TestCase):
         self.assertEqual({row.feature_set_version for row in rows}, {"team-form-v1", "team-form-v2"})
 
     def test_v3_uses_only_verified_evidence_available_at_prediction_time(self):
+        now=datetime.now(timezone.utc)
         target=Match(sport=Sport.football,home_team_id=self.home.id,away_team_id=self.away.id,
-            scheduled_at=datetime(2026,12,10,19,0,tzinfo=timezone.utc),status=MatchStatus.scheduled)
+            scheduled_at=now+timedelta(days=7),status=MatchStatus.scheduled)
         self.db.add(target); self.db.commit()
         evidence=ingest_evidence(self.db,{
             "match_id":target.id,"evidence_type":"player_availability","subject_type":"team",
             "subject_key":str(self.home.id),"value":{"status":"injured"},
-            "source_name":"official-club-report","published_at":"2026-12-01T08:00:00+00:00",
-            "observed_at":"2026-12-01T09:00:00+00:00","expires_at":"2026-12-20T00:00:00+00:00",
+            "source_name":"official-club-report","published_at":(now-timedelta(days=1)).isoformat(),
+            "observed_at":(now-timedelta(days=1)).isoformat(),"expires_at":(now+timedelta(days=14)).isoformat(),
             "confidence":0.95,
         })
         self.db.commit()
-        verify_evidence(self.db,evidence["id"])
+        verified=verify_evidence(self.db,evidence["id"])
         self.db.commit()
-
         before_verification=build_match_features(self.db,target.id,feature_set_version="team-form-v3",
-            as_of=datetime(2026,12,2,tzinfo=timezone.utc))
+            as_of=verified["verified_at"]-timedelta(seconds=1))
         self.assertEqual(before_verification["context"]["evidence_count"],0)
         after_verification=build_match_features(self.db,target.id,feature_set_version="team-form-v3",
-            as_of=datetime(2026,12,4,tzinfo=timezone.utc))
+            as_of=verified["verified_at"]+timedelta(seconds=1))
         self.assertEqual(after_verification["context"]["home_absence_score"],1.0)
         self.assertGreater(after_verification["context"]["home_availability_coverage"],0)
         self.assertEqual(after_verification["context"]["away_absence_score"],0.0)
         self.assertEqual(after_verification["context_evidence"][0]["source_name"],"official-club-report")
 
     def test_explicit_prediction_as_of_excludes_later_completed_matches(self):
+        now=datetime.now(timezone.utc)
         target=Match(sport=Sport.football,home_team_id=self.home.id,away_team_id=self.away.id,
-            scheduled_at=datetime(2026,12,10,19,0,tzinfo=timezone.utc),status=MatchStatus.scheduled)
+            scheduled_at=now+timedelta(days=7),status=MatchStatus.scheduled)
         self.db.add(target); self.db.flush()
         later=Match(sport=Sport.football,home_team_id=self.home.id,away_team_id=self.other_away.id,
-            scheduled_at=datetime(2026,12,5,19,0,tzinfo=timezone.utc),status=MatchStatus.completed,result="home")
+            scheduled_at=now+timedelta(days=2),status=MatchStatus.completed,result="home")
         self.db.add(later); self.db.commit()
         at_prediction=build_match_features(self.db,target.id,feature_set_version="team-form-v3",
-            as_of=datetime(2026,12,4,tzinfo=timezone.utc))
+            as_of=now+timedelta(days=1))
         at_kickoff=build_match_features(self.db,target.id,feature_set_version="team-form-v3")
         self.assertNotIn(later.id,at_prediction["source_match_ids"])
         self.assertIn(later.id,at_kickoff["source_match_ids"])
