@@ -129,6 +129,9 @@ def _evidence_features(db: Session, target: Match, as_of: datetime, home: Team, 
     records = evidence_as_of(db, target.id, as_of)
     team_scores = {home.id: [], away.id: []}
     lineup_confirmed = {home.id: 0.0, away.id: 0.0}
+    lineup_known = {home.id: 0.0, away.id: 0.0}
+    weather_known = 0.0
+    toss_known = 0.0
     weather = {"rain_probability": None, "wind_kph": None,
                "pitch_spin_friendly": 0.0, "pitch_seam_friendly": 0.0,
                "toss_winner_home": 0.0, "toss_decision_bat": 0.0}
@@ -177,9 +180,11 @@ def _evidence_features(db: Session, target: Match, as_of: datetime, home: Team, 
                 team_scores[team_id].append((unavailable, confidence))
         elif evidence_type in {"lineup_confirmation", "lineup_status"} and team_id in lineup_confirmed:
             status = str(value.get("status") or value.get("lineup_status") or "").lower()
+            lineup_known[team_id] = 1.0
             if value.get("confirmed") is True or status in {"confirmed", "starting", "in_lineup", "announced"}:
                 lineup_confirmed[team_id] = 1.0
         elif evidence_type in {"weather", "weather_forecast"}:
+            weather_known = 1.0
             rain = value.get("rain_probability", value.get("precipitation_probability"))
             wind = value.get("wind_kph", value.get("wind_speed_kph"))
             try:
@@ -192,10 +197,12 @@ def _evidence_features(db: Session, target: Match, as_of: datetime, home: Team, 
                 if wind_value is not None: weather["wind_kph"] = max(0.0, min(150.0, wind_value))
             except (TypeError, ValueError): pass
         elif evidence_type == "pitch_condition":
+            weather_known = 1.0
             condition = str(value.get("condition") or value.get("type") or "").lower()
             weather["pitch_spin_friendly"] = 1.0 if any(word in condition for word in ("spin", "slow", "dry")) else 0.0
             weather["pitch_seam_friendly"] = 1.0 if any(word in condition for word in ("seam", "fast", "green")) else 0.0
         elif evidence_type == "toss_result":
+            toss_known = 1.0
             winner = str(value.get("winner") or value.get("winner_team") or "").lower()
             if winner in {"home", str(home.id), home.name.lower()}: weather["toss_winner_home"] = 1.0
             elif winner in {"away", str(away.id), away.name.lower()}: weather["toss_winner_home"] = -1.0
@@ -219,6 +226,10 @@ def _evidence_features(db: Session, target: Match, as_of: datetime, home: Team, 
         "away_availability_coverage": round(away_coverage, 6),
         "home_lineup_confirmed": lineup_confirmed[home.id],
         "away_lineup_confirmed": lineup_confirmed[away.id],
+        "home_lineup_known": lineup_known[home.id],
+        "away_lineup_known": lineup_known[away.id],
+        "weather_known": weather_known,
+        "toss_known": toss_known,
         "rain_probability": weather["rain_probability"],
         "wind_kph": weather["wind_kph"],
         "pitch_spin_friendly": weather["pitch_spin_friendly"],
