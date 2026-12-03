@@ -167,6 +167,7 @@ def historical_player_forecast(player_id: int, payload: dict, db: Session = Depe
         if expected_exposure < 0 or expected_exposure > 600:
             raise HTTPException(422, detail="expected cricket exposure must be between 0 and 600 balls")
     else:
+        model_kind = "football"
         allowed = {"goals", "assists", "shots", "shots_on_target", "tackles", "saves", "passes_completed"}
         if metric not in allowed:
             raise HTTPException(422, detail="unsupported football player metric")
@@ -204,6 +205,7 @@ def historical_player_forecast(player_id: int, payload: dict, db: Session = Depe
     ) if weighted_exposure + prior_exposure > 0 else 0.0
     expected = max(0.0, shrunk_rate * expected_exposure)
     thresholds = _thresholds(payload, default_thresholds)
+    source_match_ids = list(dict.fromkeys(source_match_ids))
     probabilities = {str(threshold): _poisson_tail(expected, threshold) for threshold in thresholds}
     version = "historical-player-shrinkage-v2"
     as_of = match.scheduled_at.isoformat() if match else None
