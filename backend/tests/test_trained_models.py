@@ -29,7 +29,7 @@ class TrainedModelTests(unittest.TestCase):
         model=self.db.query(ModelVersion).filter_by(id=result["model_id"]).one()
         self.assertEqual(model.feature_set_version,"team-form-v3")
         sample_snapshot=self.db.query(FeatureSnapshot).filter_by(match_id=100,feature_set_version=model.feature_set_version).one()
-        self.assertEqual(len(_vector(json.loads(sample_snapshot.features),"football",model.feature_set_version)),38)
+        self.assertEqual(len(_vector(json.loads(sample_snapshot.features),"football",model.feature_set_version)),42)
         calibration_ids=json.loads(model.calibration_match_ids_json)
         test_ids=json.loads(model.test_match_ids_json)
         self.assertEqual(model.train_count+model.calibration_count+model.test_count,100)
