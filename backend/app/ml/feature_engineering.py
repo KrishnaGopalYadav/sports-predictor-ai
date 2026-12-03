@@ -109,7 +109,7 @@ def _team_features(db: Session, team: Team, matches: list[Match], lookback: int,
         "losses": losses,
         "win_rate": round(wins / total, 6) if total else None,
         "recent_form": list(reversed(form)),
-        "days_since_last_match": max(0, (as_of - latest).days) if latest else None,
+        "days_since_last_match": max(0, (_utc(as_of) - _utc(latest)).days) if latest else None,
         "average_scored": round(mean(scored), 4) if scored else None,
         "average_conceded": round(mean(conceded), 4) if conceded else None,
         "venue_matches_used": venue_count,
@@ -291,7 +291,7 @@ def build_match_features(db: Session, match_id: int, lookback: int = 5, feature_
     }
     if feature_set_version == FEATURE_SET_VERSION:
         evidence_features = _evidence_features(db, target, cutoff, home, away)
-        features["context"] = {key: value for key, value in evidence_features.items() if key != "evidence_sources"}
+        features["context"] = {key: value for key, value in evidence_features.items() if key not in {"evidence_sources", "evidence_as_of"}}
         features["context_evidence"] = evidence_features["evidence_sources"]
         features["evidence_as_of"] = evidence_features["evidence_as_of"]
 
@@ -299,12 +299,15 @@ def build_match_features(db: Session, match_id: int, lookback: int = 5, feature_
         FeatureSnapshot.match_id == target.id,
         FeatureSnapshot.feature_set_version == feature_set_version,
     ))
+    snapshot_features = dict(features)
+    snapshot_features.pop("as_of", None)
+    snapshot_features.pop("evidence_as_of", None)
     values = {
         "sport": target.sport.value,
         "as_of": cutoff,
         "source_cutoff_at": source_cutoff,
         "source_match_ids": json.dumps(source_ids),
-        "features": json.dumps(features, separators=(",", ":")),
+        "features": json.dumps(snapshot_features, separators=(",", ":")),
     }
     if snapshot is None:
         snapshot = FeatureSnapshot(match_id=target.id,
