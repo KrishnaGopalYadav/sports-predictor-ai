@@ -83,7 +83,7 @@ def _team_features(db: Session, team: Team, matches: list[Match], lookback: int,
             if outcome != "unknown":
                 scoped_form.append(outcome)
         points = [1.0 if outcome == "win" else 0.5 if outcome == "draw" else 0.0 for outcome in scoped_form]
-        return len(scoped), round(sum(points) / len(points), 6) if points else None
+        return len(scoped_form), round(scoped_form.count("win") / len(scoped_form), 6) if scoped_form else None
 
     venue_matches = [item for item in matches if venue_id is not None and item.venue_id == venue_id
                      and team.id in (item.home_team_id, item.away_team_id)]
