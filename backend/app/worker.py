@@ -111,6 +111,67 @@ def poll_live(db,sport=None):
     return {"active_matches":max(active_from_provider,len(matches)),"events_ingested":events_ingested,
             "provider_configured":configured>0}
 
+
+def poll_completed_results(db,sport=None,limit=100):
+    """Fetch final provider scorecards once and feed the canonical result pipeline."""
+    token=os.getenv("SPORTMONKS_API_TOKEN","").strip()
+    if not token:
+        return {"configured":False,"matches_checked":0,"scorecards_ingested":0,"errors":[]}
+    from app.ingestion.sportmonks import SportmonksClient
+    from app.ingestion.sportmonks_results import fetch_cricket_result, fetch_football_result
+    from app.api.platform_routes import ingest_completed_result
+    from app.models import Sport, Prediction
+    from app.sports.models import CricketInnings, FootballMatchStat
+    from app.sports.learning_models import LearningEvent
+    client=SportmonksClient(token)
+    query=db.query(Match).filter(Match.status==MatchStatus.completed,
+        Match.external_id.like("sportmonks_%:%"))
+    if sport: query=query.filter(Match.sport==sport)
+    checked=ingested=skipped=0
+    errors=[]
+    for match in query.order_by(Match.scheduled_at.desc()).limit(max(1,min(500,int(limit)))).all():
+        checked+=1
+        if match.sport==Sport.cricket:
+            if db.query(CricketInnings).filter_by(match_id=match.id).count():
+                skipped+=1
+                continue
+            provider_prefix="sportmonks_cricket:"
+            fetcher=fetch_cricket_result
+        else:
+            if db.query(FootballMatchStat).filter_by(match_id=match.id).first():
+                skipped+=1
+                continue
+            provider_prefix="sportmonks_football:"
+            fetcher=fetch_football_result
+        if not (match.external_id or "").startswith(provider_prefix):
+            skipped+=1
+            continue
+        fixture_id=match.external_id.split(":",1)[1]
+        try:
+            result_data=fetcher(client,fixture_id)
+            ingest_completed_result(match.id,{"result_data":result_data},
+                os.getenv("INGESTION_API_TOKEN"),db)
+            ingested+=1
+            if db.query(Prediction).filter_by(match_id=match.id).count() and not db.query(LearningEvent).filter_by(
+                match_id=match.id,event_type="post_match_evaluation_completed").first():
+                db.add(BackgroundJob(job_type="post_match_evaluation",
+                    payload=json.dumps({"match_id":match.id}),status="queued",attempts=0,
+                    available_at=datetime.now(timezone.utc),created_at=datetime.now(timezone.utc)))
+            db.add(BackgroundJob(job_type="pre_match_refresh",
+                payload=json.dumps({"sport":match.sport.value}),status="queued",attempts=0,
+                available_at=datetime.now(timezone.utc),created_at=datetime.now(timezone.utc)))
+            completed_count=db.query(Match).filter(Match.sport==match.sport,Match.status==MatchStatus.completed).count()
+            if completed_count>=30:
+                db.add(BackgroundJob(job_type="model_training",payload=json.dumps({"sport":match.sport.value}),
+                    status="queued",attempts=0,available_at=datetime.now(timezone.utc),created_at=datetime.now(timezone.utc)))
+            db.commit()
+        except Exception as exc:
+            db.rollback()
+            errors.append({"match_id":match.id,"error":str(exc)[:500]})
+    return {"configured":True,"matches_checked":checked,"scorecards_ingested":ingested,
+            "already_complete_or_unmatched":skipped,"errors":errors}
+
+
 def poll_research(db):
     from app.api.platform_routes import add_research_document
     url=os.getenv("RESEARCH_FEED_URL","")
