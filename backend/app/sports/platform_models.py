@@ -54,6 +54,22 @@ class LivePredictionSnapshot(Base):
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="experimental")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
+class LivePredictionEvaluation(Base):
+    __tablename__ = "live_prediction_evaluations"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    snapshot_id: Mapped[int] = mapped_column(ForeignKey("live_prediction_snapshots.id", ondelete="CASCADE"),
+        nullable=False, unique=True, index=True)
+    match_id: Mapped[int] = mapped_column(ForeignKey("matches.id", ondelete="CASCADE"), nullable=False, index=True)
+    sport: Mapped[str] = mapped_column(String(30), nullable=False, index=True)
+    model_version: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    actual_result: Mapped[str] = mapped_column(String(20), nullable=False)
+    predicted_result: Mapped[str] = mapped_column(String(20), nullable=False)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False)
+    log_loss: Mapped[float] = mapped_column(Float, nullable=False)
+    brier_score: Mapped[float] = mapped_column(Float, nullable=False)
+    evaluated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class ResearchDocument(Base):
     __tablename__ = "research_documents"
     id: Mapped[int] = mapped_column(primary_key=True)
