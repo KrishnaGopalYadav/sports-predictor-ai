@@ -5,7 +5,7 @@ from io import BytesIO
 from types import SimpleNamespace
 
 from app.ingestion.sportmonks import (
-    ProviderError, SportmonksClient, normalize_cricket_fixture, normalize_football_fixture,
+    ProviderError, SportmonksClient, normalize_cricket_fixture, normalize_football_fixture,\n    normalize_cricket_live_fixture, normalize_football_live_fixture,
 )
 
 
@@ -65,6 +65,59 @@ class SportmonksNormalizerTests(unittest.TestCase):
     def test_missing_participant_names_are_rejected(self):
         with self.assertRaises(ValueError):
             normalize_football_fixture({"id": 1, "starting_at": "2026-12-10 18:00:00"})
+
+
+class SportmonksLiveNormalizerTests(unittest.TestCase):
+    def test_football_live_score_uses_current_score_by_home_away_participant(self):
+        item = normalize_football_live_fixture({
+            "id": 900, "updated_at": "2026-12-03 08:00:00",
+            "state": {"data": {"short_name": "2H"}},
+            "participants": {"data": [
+                {"id": 10, "meta": {"location": "home"}},
+                {"id": 20, "meta": {"location": "away"}},
+            ]},
+            "scores": {"data": [
+                {"description": "1ST_HALF", "score": {"goals": 1, "participant": "home"}},
+                {"description": "CURRENT", "score": {"goals": 2, "participant": "home"}},
+                {"description": "CURRENT", "score": {"goals": 1, "participant": "away"}},
+            ]},
+            "events": {"data": [
+                {"id": 501, "type_id": 14, "minute": 72, "player_id": 77, "result": "2 - 1"}
+            ]},
+            "periods": {"data": [{"minutes": 72}]},
+        })
+        self.assertEqual(item["status"], "live")
+        self.assertEqual(item["state"]["home_score"], 2)
+        self.assertEqual(item["state"]["away_score"], 1)
+        self.assertEqual(item["state"]["minute"], 72)
+        self.assertEqual(item["events"][0]["external_event_id"], "event:501")
+        self.assertEqual(item["events"][-1]["event_type"], "score_snapshot")
+
+    def test_cricket_live_score_creates_ball_events_and_snapshot(self):
+        item = normalize_cricket_live_fixture({
+            "id": 901, "localteam_id": 10, "visitorteam_id": 20,
+            "status": "1st Innings", "updated_at": "2026-12-03T08:00:00Z",
+            "total_overs": 20,
+            "runs": {"data": [{"inning": 1, "team_id": 10, "score": 120,
+                               "wickets": 3, "overs": "15.2"}]},
+            "balls": {"data": [
+                {"id": 8001, "ball": "15.2", "score": 120, "team_id": 10,
+                 "batsman_id": 1, "bowler_id": 2}
+            ]},
+        })
+        self.assertEqual(item["status"], "live")
+        self.assertEqual(item["state"]["runs"], 120)
+        self.assertEqual(item["state"]["wickets"], 3)
+        self.assertEqual(item["state"]["batting_team"], "home")
+        self.assertEqual(item["state"]["balls_remaining"], 28)
+        self.assertEqual(item["events"][0]["external_event_id"], "ball:8001")
+        self.assertEqual(item["events"][-1]["event_type"], "score_snapshot")
+
+    def test_live_normalizers_reject_missing_fixture_ids(self):
+        with self.assertRaises(ValueError):
+            normalize_football_live_fixture({})
+        with self.assertRaises(ValueError):
+            normalize_cricket_live_fixture({})
 
 
 class SportmonksClientTests(unittest.TestCase):
