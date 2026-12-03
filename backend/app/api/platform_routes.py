@@ -361,21 +361,25 @@ def add_research_document(payload:dict,db:Session=Depends(get_db)):
         raise HTTPException(422,detail="sport, title, source_name and content (>=40 chars) required")
     published=_dt(payload.get("published_at"),"published_at",False); match_id=payload.get("match_id")
     if match_id is not None and db.get(Match,int(match_id)) is None: raise HTTPException(404,detail="match not found")
-    digest=hashlib.sha256((sport+"|"+source+"|"+(payload.get("source_url") or "")+"|"+content).encode()).hexdigest()
+    metadata=payload.get("metadata") if isinstance(payload.get("metadata"),dict) else {}
+    structured=payload.get("structured_evidence") or metadata.get("structured_evidence") or []
+    if not isinstance(structured,list): raise HTTPException(422,detail="structured_evidence must be an array")
+    if structured and match_id is None: raise HTTPException(422,detail="structured_evidence requires match_id")
+    if any(not isinstance(item,dict) or not isinstance(item.get("value"),dict) for item in structured):
+        raise HTTPException(422,detail="each structured evidence item must be an object with an object value")
+    evidence_digest=json.dumps(structured,sort_keys=True,separators=(",",":"),default=str)
+    digest=hashlib.sha256((sport+"|"+source+"|"+(payload.get("source_url") or "")+"|"+content+"|"+evidence_digest).encode()).hexdigest()
     existing=db.query(ResearchDocument).filter_by(content_hash=digest).first()
-    if existing: return {"document_id":existing.id,"duplicate":True,"chunks":0}
+    if existing: return {"document_id":existing.id,"duplicate":True,"chunks":0,"structured_evidence_created":0}
     now=datetime.now(timezone.utc)
     doc=ResearchDocument(sport=sport,match_id=match_id,title=title,source_name=source,source_url=payload.get("source_url"),
-        published_at=published,fetched_at=now,content_hash=digest,metadata_json=json.dumps(payload.get("metadata",{})))
+        published_at=published,fetched_at=now,content_hash=digest,metadata_json=json.dumps(metadata))
     db.add(doc); db.flush(); parts=_chunks(content); embedded=0
     for i,part in enumerate(parts):
         vector=_embed(part); embedded+=int(vector is not None)
         db.add(ResearchChunk(document_id=doc.id,chunk_index=i,content=part,embedding_json=json.dumps(vector) if vector else None,created_at=now))
     evidence_records=[]
-    structured=payload.get("structured_evidence") or (payload.get("metadata") or {}).get("structured_evidence") or []
     if structured:
-        if match_id is None: raise HTTPException(422,detail="structured_evidence requires match_id")
-        if not isinstance(structured,list): raise HTTPException(422,detail="structured_evidence must be an array")
         for index,item in enumerate(structured):
             if not isinstance(item,dict): raise HTTPException(422,detail="each structured evidence item must be an object")
             evidence_payload={
