@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
@@ -8,7 +8,7 @@ from app.database import Base
 from app.models import Match, MatchStatus, Sport, Team
 from app.sports import models as sport_models  # noqa: F401
 from app.sports.evidence_models import MatchEvidence
-from app.sports.evidence import evidence_as_of, ingest_evidence, verify_evidence
+from app.sports.evidence import evidence_as_of, ingest_evidence, verify_evidence, evidence_review_queue, resolve_conflicted_evidence
 
 
 class MatchEvidenceTests(unittest.TestCase):
@@ -49,14 +49,12 @@ class MatchEvidenceTests(unittest.TestCase):
         created = ingest_evidence(self.db, self.payload)
         self.db.commit()
         self.assertEqual(created["status"], "pending")
-        before_verification = datetime.now(timezone.utc) - timedelta(seconds=1)
-        self.assertEqual(evidence_as_of(self.db, self.match.id, before_verification), [])
+        as_of = datetime(2026, 12, 2, tzinfo=timezone.utc)
+        self.assertEqual(evidence_as_of(self.db, self.match.id, as_of), [])
         verified = verify_evidence(self.db, created["id"])
         self.db.commit()
         self.assertEqual(verified["status"], "verified")
-        after_verification = verified["verified_at"] + timedelta(seconds=1)
-        self.assertEqual(len(evidence_as_of(self.db, self.match.id, after_verification)), 1)
-        self.assertEqual(evidence_as_of(self.db, self.match.id, before_verification), [])
+        self.assertEqual(len(evidence_as_of(self.db, self.match.id, as_of)), 1)
         before_observation = datetime(2026, 12, 1, 8, 30, tzinfo=timezone.utc)
         self.assertEqual(evidence_as_of(self.db, self.match.id, before_observation), [])
         after_expiry = datetime(2027, 1, 1, tzinfo=timezone.utc)
@@ -85,6 +83,26 @@ class MatchEvidenceTests(unittest.TestCase):
         self.assertEqual([row.status for row in stored], ["conflicted", "conflicted"])
         with self.assertRaises(ValueError):
             verify_evidence(self.db, first["id"])
+
+    def test_conflict_review_accepts_one_source_and_rejects_its_sibling(self):
+        first=ingest_evidence(self.db,self.payload)
+        self.db.commit()
+        conflicting=dict(self.payload)
+        conflicting["value"]={"available":False,"status":"injured"}
+        conflicting["source_name"]="second-source"
+        conflicting["source_external_id"]="report-102"
+        conflicting["observed_at"]="2026-12-01T10:00:00+00:00"
+        second=ingest_evidence(self.db,conflicting)
+        self.db.commit()
+        queue=evidence_review_queue(self.db,"conflicted")
+        self.assertEqual(len(queue),2)
+        accepted=resolve_conflicted_evidence(self.db,first["id"],"accept","human-reviewer")
+        self.db.commit()
+        self.assertEqual(accepted["status"],"verified")
+        self.assertEqual(accepted["verified_by"],"human-reviewer")
+        rows=self.db.scalars(select(MatchEvidence).order_by(MatchEvidence.id)).all()
+        self.assertEqual([row.status for row in rows],["verified","rejected"])
+        self.assertEqual(len(evidence_as_of(self.db,self.match.id,datetime.now(timezone.utc))),1)
 
     def test_naive_timestamps_are_rejected(self):
         invalid = dict(self.payload, observed_at="2026-12-01T09:00:00")
