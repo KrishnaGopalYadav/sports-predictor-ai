@@ -54,6 +54,10 @@ def _refresh_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def _utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
 def create_access_token(user: User, session_id: int, lifetime_minutes: int = 15) -> str:
     now = int(time.time())
     header = {"alg": "HS256", "typ": "JWT"}
@@ -95,7 +99,7 @@ def authenticate_access_token(db: Session, token: str) -> User | None:
     now = datetime.now(timezone.utc)
     session = db.get(AuthSession, session_id)
     if (session is None or session.user_id != user_id or session.revoked_at is not None
-            or session.expires_at <= now):
+            or _utc(session.expires_at) <= now):
         return None
     user = db.get(User, user_id)
     if user is None or not user.is_active:
@@ -123,7 +127,7 @@ def refresh_session(db: Session, refresh_token: str, user_agent: str | None = No
         return None
     session = db.query(AuthSession).filter_by(refresh_token_hash=_refresh_hash(refresh_token)).first()
     now = datetime.now(timezone.utc)
-    if session is None or session.revoked_at is not None or session.expires_at <= now:
+    if session is None or session.revoked_at is not None or _utc(session.expires_at) <= now:
         return None
     user = db.get(User, session.user_id)
     if user is None or not user.is_active:
