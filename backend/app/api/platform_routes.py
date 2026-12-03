@@ -154,7 +154,8 @@ def sync_fixtures(payload: dict, x_ingestion_token: str | None = Header(default=
         started_at=started,finished_at=finished)
     db.add(sync); db.commit()
     return {"provider":provider,"sport":sport_value,"seen":len(fixtures),"created":created,"updated":updated,"sync_id":sync.id,
-            "status":"completed","note":"Normalized payloads persisted. This endpoint does not fetch a provider itself."}
+            "status":"completed","status_regressions_prevented":status_regressions_prevented,
+            "note":"Normalized payloads persisted. Terminal fixture states are protected from stale scheduled/live updates. This endpoint does not fetch a provider itself."}
 
 def _live_probs(sport,state):
     """Transparent experimental heuristics; not trained or calibrated probabilities."""
