@@ -379,7 +379,7 @@ def _cricket_state(fixture: dict[str, Any]) -> dict[str, Any]:
     batting_team = "home" if local_id is not None and str(team_id) == str(local_id) else (
         "away" if visitor_id is not None and str(team_id) == str(visitor_id) else None)
     runs = _number(current.get("score", current.get("total")))
-    wickets = _number(current.get(" wickets", current.get("wickets")))
+    wickets = _number(current.get("wickets"))
     overs = current.get("overs")
     state: dict[str, Any] = {}
     if runs is not None: state["runs"] = int(runs)
