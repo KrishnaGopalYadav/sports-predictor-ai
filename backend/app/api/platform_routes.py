@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.sports.evidence import ingest_evidence, verify_evidence, evidence_as_of, evidence_review_queue, resolve_conflicted_evidence
+from app.auth_models import UserNotificationRead
 from app.models import Match, MatchStatus, Sport, Team, Competition, Prediction, Player
 from app.sports.models import CricketInnings, CricketBattingPerformance, CricketBowlingPerformance, FootballMatchStat, FootballPlayerMatchStat
 from app.sports.platform_models import ProviderSync, LiveEvent, LiveMatchState, LivePredictionSnapshot, ResearchDocument, ResearchChunk, BackgroundJob, UserNotification
@@ -479,18 +480,37 @@ def list_jobs(limit:int=50,db:Session=Depends(get_db)):
     return [{"id":r.id,"job_type":r.job_type,"status":r.status,"attempts":r.attempts,"available_at":r.available_at,"last_error":r.last_error} for r in rows]
 
 @router.get("/notifications")
-def list_notifications(unread_only:bool=False,limit:int=50,db:Session=Depends(get_db)):
-    q=db.query(UserNotification)
-    if unread_only: q=q.filter(UserNotification.read_at.is_(None))
-    return [{"id":r.id,"match_id":r.match_id,"type":r.notification_type,"title":r.title,"body":r.body,
-        "payload":json.loads(r.payload),"read_at":r.read_at,"created_at":r.created_at}
-        for r in q.order_by(UserNotification.created_at.desc()).limit(max(1,min(limit,200))).all()]
+def list_notifications(request: Request, unread_only:bool=False,limit:int=50,db:Session=Depends(get_db)):
+    user=request.state.user
+    rows=db.query(UserNotification).order_by(UserNotification.created_at.desc()).limit(max(1,min(limit,200))).all()
+    ids=[row.id for row in rows]
+    receipts=db.query(UserNotificationRead).filter(
+        UserNotificationRead.user_id==user.id,UserNotificationRead.notification_id.in_(ids)
+    ).all() if ids else []
+    read_by_id={receipt.notification_id:receipt.read_at for receipt in receipts}
+    items=[]
+    for row in rows:
+        read_at=read_by_id.get(row.id)
+        if unread_only and read_at is not None: continue
+        items.append({"id":row.id,"match_id":row.match_id,"type":row.notification_type,
+            "title":row.title,"body":row.body,"payload":json.loads(row.payload),
+            "read_at":read_at,"created_at":row.created_at})
+    return items
+
 
 @router.post("/notifications/{notification_id}/read")
-def mark_notification_read(notification_id:int,db:Session=Depends(get_db)):
+def mark_notification_read(notification_id:int,request:Request,db:Session=Depends(get_db)):
     row=db.get(UserNotification,notification_id)
     if row is None: raise HTTPException(404,detail="notification not found")
-    row.read_at=datetime.now(timezone.utc); db.commit()
+    user=request.state.user
+    receipt=db.query(UserNotificationRead).filter_by(user_id=user.id,notification_id=notification_id).first()
+    if receipt is None:
+        receipt=UserNotificationRead(user_id=user.id,notification_id=notification_id,
+            read_at=datetime.now(timezone.utc))
+        db.add(receipt)
+    else:
+        receipt.read_at=datetime.now(timezone.utc)
+    db.commit()
     return {"id":row.id,"read":True}
 
 
