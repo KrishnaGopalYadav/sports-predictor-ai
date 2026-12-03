@@ -35,7 +35,11 @@ def register(payload: dict, request: Request, db: Session = Depends(get_db)):
                 role=role, is_active=True, created_at=now, updated_at=now)
     db.add(user)
     db.flush()
-    tokens = issue_session(db, user, request.headers.get("user-agent"))
+    try:
+        tokens = issue_session(db, user, request.headers.get("user-agent"))
+    except RuntimeError as exc:
+        db.rollback()
+        raise HTTPException(503, detail=str(exc))
     db.commit()
     return tokens
 
@@ -54,7 +58,11 @@ def login(payload: dict, request: Request, db: Session = Depends(get_db)):
 
 @router.post("/refresh")
 def refresh(payload: dict, request: Request, db: Session = Depends(get_db)):
-    result = refresh_session(db, str(payload.get("refresh_token", "")), request.headers.get("user-agent"))
+    try:
+        result = refresh_session(db, str(payload.get("refresh_token", "")), request.headers.get("user-agent"))
+    except RuntimeError as exc:
+        db.rollback()
+        raise HTTPException(503, detail=str(exc))
     if result is None:
         db.rollback()
         raise HTTPException(401, detail="refresh token is invalid, expired or revoked")
