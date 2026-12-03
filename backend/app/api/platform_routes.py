@@ -4,7 +4,7 @@ from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.sports.evidence import ingest_evidence, verify_evidence, evidence_as_of
+from app.sports.evidence import ingest_evidence, verify_evidence, evidence_as_of, evidence_review_queue, resolve_conflicted_evidence
 from app.models import Match, MatchStatus, Sport, Team, Competition, Prediction, Player
 from app.sports.models import CricketInnings, CricketBattingPerformance, CricketBowlingPerformance, FootballMatchStat, FootballPlayerMatchStat
 from app.sports.platform_models import ProviderSync, LiveEvent, LiveMatchState, LivePredictionSnapshot, ResearchDocument, ResearchChunk, BackgroundJob, UserNotification
@@ -308,6 +308,30 @@ def verify_match_evidence(evidence_id: int, verified_by: str = "local_researcher
                           db: Session = Depends(get_db)):
     try:
         result = verify_evidence(db, evidence_id, verified_by)
+        db.commit()
+        return result
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(404, detail=str(exc))
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(409, detail=str(exc))
+
+
+
+@router.get("/evidence/review-queue")
+def get_evidence_review_queue(status: str = "pending", limit: int = 100, db: Session = Depends(get_db)):
+    try:
+        return {"status": status, "items": evidence_review_queue(db, status, limit)}
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc))
+
+
+@router.post("/evidence/{evidence_id}/resolve")
+def resolve_match_evidence(evidence_id: int, decision: str, reviewed_by: str = "local_researcher",
+                           db: Session = Depends(get_db)):
+    try:
+        result = resolve_conflicted_evidence(db, evidence_id, decision, reviewed_by)
         db.commit()
         return result
     except LookupError as exc:
