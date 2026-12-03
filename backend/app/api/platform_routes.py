@@ -97,6 +97,7 @@ def sync_fixtures(payload: dict, x_ingestion_token: str | None = Header(default=
         raise HTTPException(422, detail="provider, sport and fixtures[] are required")
     sport, started, created, updated = Sport(sport_value), datetime.now(timezone.utc), 0, 0
     newly_completed=[]
+    status_regressions_prevented=0
     for item in fixtures:
         if not isinstance(item,dict): raise HTTPException(422, detail="fixture must be an object")
         external = str(item.get("external_id","")).strip()
@@ -117,7 +118,15 @@ def sync_fixtures(payload: dict, x_ingestion_token: str | None = Header(default=
         was_completed = match.status == MatchStatus.completed
         match.home_team_id, match.away_team_id, match.scheduled_at = home.id, away.id, scheduled
         match.competition_id, match.raw_payload = competition.id if competition else None, json.dumps(item,sort_keys=True)
-        if item.get("status") in {s.value for s in MatchStatus}: match.status = MatchStatus(item["status"])
+        incoming_status = MatchStatus(item["status"]) if item.get("status") in {s.value for s in MatchStatus} else None
+        if incoming_status is not None:
+            # Prevent delayed provider snapshots from reopening terminal fixtures.
+            if match.status in {MatchStatus.completed, MatchStatus.cancelled} and incoming_status in {
+                MatchStatus.scheduled, MatchStatus.live
+            }:
+                status_regressions_prevented += 1
+            else:
+                match.status = incoming_status
         if item.get("result") is not None and match.status == MatchStatus.completed: match.result = str(item["result"])
         if item.get("result_data") and match.status == MatchStatus.completed: _persist_completed_stats(db,match,item["result_data"])
         if match.status == MatchStatus.completed and not was_completed:
