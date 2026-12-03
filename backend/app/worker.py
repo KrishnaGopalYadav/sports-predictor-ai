@@ -20,8 +20,18 @@ def poll_fixtures(db,sport=None):
     if token:
         from app.ingestion.sportmonks import SportmonksClient, fetch_cricket_fixtures, fetch_football_fixtures
         client=SportmonksClient(token)
-        start=datetime.now(timezone.utc).date()
-        end=start+timedelta(days=89)
+        today=datetime.now(timezone.utc).date()
+        try:
+            lookback_days=int(os.getenv("SPORTMONKS_FIXTURE_LOOKBACK_DAYS","7"))
+            horizon_days=int(os.getenv("SPORTMONKS_FIXTURE_HORIZON_DAYS","89"))
+        except (TypeError,ValueError):
+            raise ValueError("Sportmonks fixture lookback/horizon settings must be integers")
+        if not 0 <= lookback_days <= 30:
+            raise ValueError("SPORTMONKS_FIXTURE_LOOKBACK_DAYS must be between 0 and 30")
+        if not 1 <= horizon_days <= 365:
+            raise ValueError("SPORTMONKS_FIXTURE_HORIZON_DAYS must be between 1 and 365")
+        start=today-timedelta(days=lookback_days)
+        end=today+timedelta(days=horizon_days)
         start_text,end_text=start.isoformat(),end.isoformat()
         codes=["cricket","football"] if sport is None else [sport]
         for code in codes:
