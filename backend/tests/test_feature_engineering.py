@@ -56,7 +56,7 @@ class TimeAwareFeatureTests(unittest.TestCase):
         self.assertEqual(result["away"]["wins"], 1)
         self.assertEqual(result["home"]["matches_used"], 1)
         self.assertEqual(result["leakage_policy"],
-            "completed_matches_only_and_scheduled_at_strictly_before_target")
+            "completed_matches_scheduled_strictly_before_feature_as_of")
         self.assertEqual(result["source_cutoff_at"], "2024-01-05T00:00:00")
 
     def test_snapshot_is_upserted_for_same_match_and_version(self):
