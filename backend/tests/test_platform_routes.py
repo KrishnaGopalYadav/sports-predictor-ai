@@ -43,8 +43,9 @@ class PlatformRouteTests(unittest.TestCase):
     def test_fixture_completion_queues_live_snapshot_evaluation(self):
         home,away=Team(sport=Sport.football,name="Eval Home"),Team(sport=Sport.football,name="Eval Away")
         self.db.add_all([home,away]); self.db.flush()
+        kickoff=(datetime.now(timezone.utc)-timedelta(hours=2)).isoformat()
         match=Match(sport=Sport.football,external_id="test:eval-fixture",home_team_id=home.id,
-            away_team_id=away.id,scheduled_at=datetime.now(timezone.utc)-timedelta(hours=2),
+            away_team_id=away.id,scheduled_at=datetime.fromisoformat(kickoff),
             status=MatchStatus.scheduled)
         self.db.add(match); self.db.flush()
         self.db.add(LivePredictionSnapshot(match_id=match.id,state_version=1,model_version="live-v1",
@@ -52,7 +53,7 @@ class PlatformRouteTests(unittest.TestCase):
             status="experimental",created_at=datetime.now(timezone.utc)-timedelta(minutes=30)))
         self.db.commit()
         sync_fixtures({"provider":"test","sport":"football","fixtures":[{
-            "external_id":"eval-fixture","scheduled_at":match.scheduled_at.isoformat(),
+            "external_id":"eval-fixture","scheduled_at":kickoff,
             "home_team":"Eval Home","away_team":"Eval Away","status":"completed","result":"home"
         }]},None,self.db)
         job=self.db.query(BackgroundJob).filter_by(job_type="live_prediction_evaluation").one()
