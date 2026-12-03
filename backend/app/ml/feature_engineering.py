@@ -231,10 +231,10 @@ def _evidence_features(db: Session, target: Match, as_of: datetime, home: Team, 
     }
 
 
-def build_match_features(db: Session, match_id: int, lookback: int = 5, feature_set_version: str = FEATURE_SET_VERSION) -> dict:
+def build_match_features(db: Session, match_id: int, lookback: int = 5, feature_set_version: str = FEATURE_SET_VERSION, as_of: datetime | None = None) -> dict:
     if not 1 <= lookback <= 20:
         raise ValueError("lookback must be between 1 and 20")
-    if feature_set_version not in {FEATURE_SET_VERSION, LEGACY_FEATURE_SET_VERSION}:
+    if feature_set_version not in {FEATURE_SET_VERSION, PREVIOUS_FEATURE_SET_VERSION, LEGACY_FEATURE_SET_VERSION}:
         raise ValueError("unsupported feature_set_version")
     target = db.get(Match, match_id)
     if target is None:
@@ -243,21 +243,25 @@ def build_match_features(db: Session, match_id: int, lookback: int = 5, feature_
     away = db.get(Team, target.away_team_id)
     if home is None or away is None:
         raise ValueError("target match is missing a participating team")
+    target_time = _utc(target.scheduled_at)
+    cutoff = _utc(as_of) if as_of is not None else target_time
+    if cutoff > target_time:
+        raise ValueError("as_of cannot be later than the target match scheduled time")
 
-    # Critical leakage guard: strictly earlier scheduled matches only.
+    # Critical leakage guard: only completed matches known by the feature as-of time.
     prior_matches = db.scalars(select(Match).where(
         Match.sport == target.sport,
         Match.status == MatchStatus.completed,
-        Match.scheduled_at < target.scheduled_at,
+        Match.scheduled_at < cutoff,
         or_(
             Match.home_team_id.in_([home.id, away.id]),
             Match.away_team_id.in_([home.id, away.id]),
         ),
     ).order_by(Match.scheduled_at.desc())).all()
 
-    home_features, home_sources = _team_features(db, home, prior_matches, lookback, target.scheduled_at,
+    home_features, home_sources = _team_features(db, home, prior_matches, lookback, cutoff,
         target.venue_id, target.competition_id)
-    away_features, away_sources = _team_features(db, away, prior_matches, lookback, target.scheduled_at,
+    away_features, away_sources = _team_features(db, away, prior_matches, lookback, cutoff,
         target.venue_id, target.competition_id)
     source_ids = sorted(set(home_sources + away_sources))
     source_by_id = {m.id: m.scheduled_at for m in prior_matches}
@@ -265,12 +269,17 @@ def build_match_features(db: Session, match_id: int, lookback: int = 5, feature_
     features = {
         "feature_set_version": feature_set_version,
         "sport": target.sport.value,
-        "as_of": target.scheduled_at.isoformat(),
+        "as_of": cutoff.isoformat(),
         "home": home_features,
         "away": away_features,
         "source_match_ids": source_ids,
-        "leakage_policy": "completed_matches_only_and_scheduled_at_strictly_before_target",
+        "leakage_policy": "completed_matches_scheduled_strictly_before_feature_as_of",
     }
+    if feature_set_version == FEATURE_SET_VERSION:
+        evidence_features = _evidence_features(db, target, cutoff, home, away)
+        features["context"] = {key: value for key, value in evidence_features.items() if key != "evidence_sources"}
+        features["context_evidence"] = evidence_features["evidence_sources"]
+        features["evidence_as_of"] = evidence_features["evidence_as_of"]
 
     snapshot = db.scalar(select(FeatureSnapshot).where(
         FeatureSnapshot.match_id == target.id,
@@ -278,7 +287,7 @@ def build_match_features(db: Session, match_id: int, lookback: int = 5, feature_
     ))
     values = {
         "sport": target.sport.value,
-        "as_of": target.scheduled_at,
+        "as_of": cutoff,
         "source_cutoff_at": source_cutoff,
         "source_match_ids": json.dumps(source_ids),
         "features": json.dumps(features, separators=(",", ":")),
