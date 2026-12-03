@@ -37,7 +37,7 @@ class UserAccountTests(unittest.TestCase):
 
     def create_user(self, email):
         result = register(RegisterRequest(email=email, password="correct horse battery staple"), self.db)
-        return result["user"], result["access_token"]
+        return self.db.get(User, result["user"]["id"]), result["access_token"]
 
     def test_register_hashes_password_and_login_creates_revocable_session(self):
         user_data, token = self.create_user("first@example.com")
