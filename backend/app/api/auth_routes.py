@@ -51,7 +51,11 @@ def login(payload: dict, request: Request, db: Session = Depends(get_db)):
     user = db.query(User).filter_by(email=email).first()
     if user is None or not user.is_active or not verify_password(password, user.password_hash):
         raise HTTPException(401, detail="invalid email or password")
-    tokens = issue_session(db, user, request.headers.get("user-agent"))
+    try:
+        tokens = issue_session(db, user, request.headers.get("user-agent"))
+    except RuntimeError as exc:
+        db.rollback()
+        raise HTTPException(503, detail=str(exc))
     db.commit()
     return tokens
 
