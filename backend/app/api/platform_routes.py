@@ -320,10 +320,15 @@ def get_live_match(match_id:int,db:Session=Depends(get_db)):
     received=row.received_at if row.received_at.tzinfo else row.received_at.replace(tzinfo=timezone.utc)
     age=max(0,(datetime.now(timezone.utc)-received).total_seconds()); fresh=age<=row.stale_after_seconds
     latest=db.query(LivePredictionSnapshot).filter_by(match_id=match_id).order_by(LivePredictionSnapshot.created_at.desc()).first()
+    latest_features=json.loads(latest.feature_snapshot or "{}") if latest else {}
+    prior_record=latest_features.get("pre_match_prior") if isinstance(latest_features,dict) else None
     return {"match_id":match_id,"available":True,"fresh":fresh,"age_seconds":age,"state_version":row.state_version,
         "event_time":row.event_time,"state":json.loads(row.state),
         "prediction":({"home":latest.probability_home,"draw":latest.probability_draw,"away":latest.probability_away,
-                       "model_version":latest.model_version,"status":latest.status} if latest and fresh else None)}
+                       "model_version":latest.model_version,"status":latest.status,
+                       "pre_match_prior_used":bool(prior_record),
+                       "pre_match_prediction_id":prior_record.get("prediction_id") if prior_record else None}
+                      if latest and fresh else None)}
 
 def _chunks(text,size=900,overlap=120):
     clean=re.sub(r"\s+"," ",text).strip(); out=[]; start=0
