@@ -5,7 +5,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.models import Match, MatchStatus, Sport, Team
+from app.models import Match, MatchStatus, Sport, Team, Venue, Competition
 from app.ml.feature_engineering import build_match_features
 from app.sports import models as sport_models  # noqa: F401
 from app.sports.feature_models import FeatureSnapshot
@@ -67,6 +67,35 @@ class TimeAwareFeatureTests(unittest.TestCase):
             FeatureSnapshot.match_id == self.target.id)).all()
         self.assertEqual(len(rows), 1)
         self.assertEqual(first["snapshot_id"], second["snapshot_id"])
+
+    def test_venue_and_competition_features_use_only_prior_completed_matches(self):
+        venue = Venue(sport=Sport.football, name="Context Stadium")
+        competition = Competition(sport=Sport.football, name="Context League")
+        self.db.add_all([venue, competition])
+        self.db.flush()
+        for match in (self.home_prior, self.away_prior, self.target, self.future):
+            match.venue_id = venue.id
+            match.competition_id = competition.id
+        self.db.commit()
+
+        result = build_match_features(self.db, self.target.id, lookback=5)
+        self.assertEqual(result["home"]["venue_matches_used"], 1)
+        self.assertEqual(result["home"]["venue_win_rate"], 1.0)
+        self.assertEqual(result["away"]["venue_matches_used"], 1)
+        self.assertEqual(result["away"]["competition_matches_used"], 1)
+        self.assertEqual(result["home"]["competition_matches_used"], 1)
+        self.assertNotIn(self.future.id, result["source_match_ids"])
+        self.assertIn(self.home_prior.id, result["source_match_ids"])
+        self.assertIn(self.away_prior.id, result["source_match_ids"])
+
+    def test_legacy_feature_version_can_be_rebuilt_without_overwriting_v2(self):
+        legacy = build_match_features(self.db, self.target.id, feature_set_version="team-form-v1")
+        current = build_match_features(self.db, self.target.id, feature_set_version="team-form-v2")
+        self.assertEqual(legacy["feature_set_version"], "team-form-v1")
+        self.assertEqual(current["feature_set_version"], "team-form-v2")
+        rows = self.db.scalars(select(FeatureSnapshot).where(
+            FeatureSnapshot.match_id == self.target.id)).all()
+        self.assertEqual({row.feature_set_version for row in rows}, {"team-form-v1", "team-form-v2"})
 
     def test_invalid_lookback_is_rejected(self):
         with self.assertRaises(ValueError):

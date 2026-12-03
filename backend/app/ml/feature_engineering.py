@@ -15,7 +15,8 @@ from app.models import Match, MatchStatus, Team
 from app.sports.models import CricketInnings, FootballMatchStat
 from app.sports.feature_models import FeatureSnapshot
 
-FEATURE_SET_VERSION = "team-form-v1"
+FEATURE_SET_VERSION = "team-form-v2"
+LEGACY_FEATURE_SET_VERSION = "team-form-v1"
 
 
 def _result_for_team(match: Match, team_id: int, team_name: str, opponent_name: str) -> str:
@@ -33,7 +34,7 @@ def _result_for_team(match: Match, team_id: int, team_name: str, opponent_name: 
     return "unknown"
 
 
-def _team_features(db: Session, team: Team, matches: list[Match], lookback: int, as_of: datetime) -> tuple[dict, list[int]]:
+def _team_features(db: Session, team: Team, matches: list[Match], lookback: int, as_of: datetime, venue_id: int | None = None, competition_id: int | None = None) -> tuple[dict, list[int]]:
     selected = [m for m in matches if team.id in (m.home_team_id, m.away_team_id)]
     selected.sort(key=lambda m: m.scheduled_at, reverse=True)
     selected = selected[:lookback]
@@ -71,6 +72,33 @@ def _team_features(db: Session, team: Team, matches: list[Match], lookback: int,
     losses = form.count("loss")
     total = len(form)
     latest = max((m.scheduled_at for m in selected), default=None)
+
+    def scoped_summary(scope: list[Match]) -> tuple[int, float | None]:
+        scoped = sorted(scope, key=lambda item: item.scheduled_at, reverse=True)[:lookback]
+        scoped_form = []
+        for item in scoped:
+            opponent_id = item.away_team_id if item.home_team_id == team.id else item.home_team_id
+            opponent = db.get(Team, opponent_id)
+            outcome = _result_for_team(item, team.id, team.name, opponent.name if opponent else "")
+            if outcome != "unknown":
+                scoped_form.append(outcome)
+        points = [1.0 if outcome == "win" else 0.5 if outcome == "draw" else 0.0 for outcome in scoped_form]
+        return len(scoped_form), round(scoped_form.count("win") / len(scoped_form), 6) if scoped_form else None
+
+    venue_matches = [item for item in matches if venue_id is not None and item.venue_id == venue_id
+                     and team.id in (item.home_team_id, item.away_team_id)]
+    competition_matches = [item for item in matches if competition_id is not None
+                           and item.competition_id == competition_id
+                           and team.id in (item.home_team_id, item.away_team_id)]
+    venue_count, venue_rate = scoped_summary(venue_matches)
+    competition_count, competition_rate = scoped_summary(competition_matches)
+    recent_points = [1.0 if outcome == "win" else 0.5 if outcome == "draw" else 0.0
+                     for outcome in form]
+    recent = recent_points[:3]
+    previous = recent_points[3:6]
+    momentum = round(mean(recent) - mean(previous), 6) if recent and previous else None
+    source_ids = sorted(set(source_ids + [item.id for item in venue_matches[:lookback]]
+                            + [item.id for item in competition_matches[:lookback]]))
     return ({
         "team_id": team.id,
         "matches_used": len(selected),
@@ -82,12 +110,19 @@ def _team_features(db: Session, team: Team, matches: list[Match], lookback: int,
         "days_since_last_match": max(0, (as_of - latest).days) if latest else None,
         "average_scored": round(mean(scored), 4) if scored else None,
         "average_conceded": round(mean(conceded), 4) if conceded else None,
+        "venue_matches_used": venue_count,
+        "venue_win_rate": venue_rate,
+        "competition_matches_used": competition_count,
+        "competition_win_rate": competition_rate,
+        "recent_form_momentum": momentum,
     }, source_ids)
 
 
-def build_match_features(db: Session, match_id: int, lookback: int = 5) -> dict:
+def build_match_features(db: Session, match_id: int, lookback: int = 5, feature_set_version: str = FEATURE_SET_VERSION) -> dict:
     if not 1 <= lookback <= 20:
         raise ValueError("lookback must be between 1 and 20")
+    if feature_set_version not in {FEATURE_SET_VERSION, LEGACY_FEATURE_SET_VERSION}:
+        raise ValueError("unsupported feature_set_version")
     target = db.get(Match, match_id)
     if target is None:
         raise LookupError("match not found")
@@ -107,13 +142,15 @@ def build_match_features(db: Session, match_id: int, lookback: int = 5) -> dict:
         ),
     ).order_by(Match.scheduled_at.desc())).all()
 
-    home_features, home_sources = _team_features(db, home, prior_matches, lookback, target.scheduled_at)
-    away_features, away_sources = _team_features(db, away, prior_matches, lookback, target.scheduled_at)
+    home_features, home_sources = _team_features(db, home, prior_matches, lookback, target.scheduled_at,
+        target.venue_id, target.competition_id)
+    away_features, away_sources = _team_features(db, away, prior_matches, lookback, target.scheduled_at,
+        target.venue_id, target.competition_id)
     source_ids = sorted(set(home_sources + away_sources))
     source_by_id = {m.id: m.scheduled_at for m in prior_matches}
     source_cutoff = max((source_by_id[mid] for mid in source_ids), default=None)
     features = {
-        "feature_set_version": FEATURE_SET_VERSION,
+        "feature_set_version": feature_set_version,
         "sport": target.sport.value,
         "as_of": target.scheduled_at.isoformat(),
         "home": home_features,
@@ -124,7 +161,7 @@ def build_match_features(db: Session, match_id: int, lookback: int = 5) -> dict:
 
     snapshot = db.scalar(select(FeatureSnapshot).where(
         FeatureSnapshot.match_id == target.id,
-        FeatureSnapshot.feature_set_version == FEATURE_SET_VERSION,
+        FeatureSnapshot.feature_set_version == feature_set_version,
     ))
     values = {
         "sport": target.sport.value,
@@ -135,7 +172,7 @@ def build_match_features(db: Session, match_id: int, lookback: int = 5) -> dict:
     }
     if snapshot is None:
         snapshot = FeatureSnapshot(match_id=target.id,
-            feature_set_version=FEATURE_SET_VERSION, **values)
+            feature_set_version=feature_set_version, **values)
         db.add(snapshot)
     else:
         for key, value in values.items():

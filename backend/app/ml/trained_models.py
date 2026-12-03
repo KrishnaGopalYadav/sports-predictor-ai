@@ -4,16 +4,24 @@ from datetime import datetime, timezone
 from app.models import Match, MatchStatus, Team
 from app.sports.feature_models import FeatureSnapshot
 from app.sports.model_registry import ModelVersion
-from app.ml.feature_engineering import build_match_features, FEATURE_SET_VERSION
+from app.ml.feature_engineering import build_match_features, FEATURE_SET_VERSION, LEGACY_FEATURE_SET_VERSION
 
-def _vector(features,sport):
+def _vector(features,sport,feature_set_version=FEATURE_SET_VERSION):
     h,a=features["home"],features["away"]; scale=200.0 if sport=="cricket" else 3.0
     def n(v): return float(v) if v is not None else 0.0
     hw,aw=n(h["win_rate"]),n(a["win_rate"]); hs,as_=n(h["average_scored"])/scale,n(a["average_scored"])/scale
     hc,ac=n(h["average_conceded"])/scale,n(a["average_conceded"])/scale
     hd,ad=min(1,n(h["days_since_last_match"])/30),min(1,n(a["days_since_last_match"])/30)
     hm,am=min(1,n(h["matches_used"])/10),min(1,n(a["matches_used"])/10)
-    return [hw,aw,hw-aw,hs,as_,hs-as_,hc,ac,hc-ac,hd-ad,hm,am]
+    base=[hw,aw,hw-aw,hs,as_,hs-as_,hc,ac,hc-ac,hd-ad,hm,am]
+    if feature_set_version==LEGACY_FEATURE_SET_VERSION:
+        return base
+    hv,av=n(h.get("venue_win_rate")),n(a.get("venue_win_rate"))
+    cv,ca=n(h.get("competition_win_rate")),n(a.get("competition_win_rate"))
+    hmom,amom=n(h.get("recent_form_momentum")),n(a.get("recent_form_momentum"))
+    hvc,avc=min(1,n(h.get("venue_matches_used"))/5),min(1,n(a.get("venue_matches_used"))/5)
+    hcc,acc=min(1,n(h.get("competition_matches_used"))/5),min(1,n(a.get("competition_matches_used"))/5)
+    return base+[hv,av,hv-av,cv,ca,cv-ca,hmom,amom,hmom-amom,hvc,avc,hcc,acc]
 
 def _label(result,sport,home_name=None,away_name=None):
     result=(result or "").strip().lower()
@@ -117,10 +125,10 @@ def predict_with_champion(db,match_id):
     if match is None: raise LookupError("match not found")
     model=db.query(ModelVersion).filter_by(sport=match.sport.value,status="champion").order_by(ModelVersion.created_at.desc()).first()
     if model is None: raise LookupError("no promoted trained model for this sport")
-    build_match_features(db,match_id)
+    build_match_features(db,match_id,feature_set_version=model.feature_set_version)
     snap=db.query(FeatureSnapshot).filter_by(match_id=match_id,feature_set_version=model.feature_set_version).first()
     if snap is None: raise LookupError("feature snapshot unavailable")
-    p=_predict(_vector(json.loads(snap.features),match.sport.value),json.loads(model.means_json),
+    p=_predict(_vector(json.loads(snap.features),match.sport.value,model.feature_set_version),json.loads(model.means_json),
         json.loads(model.scales_json),json.loads(model.coefficients_json),json.loads(model.intercepts_json),model.temperature)
     classes=json.loads(model.classes_json); result={classes[i]:p[i] for i in range(len(classes))}
     from app.models import Prediction
