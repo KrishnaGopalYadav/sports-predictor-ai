@@ -10,6 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.api.auth_routes import require_admin
+from app.user_models import User
 from app.models import Match, MatchStatus, Player
 from app.sports.models import (
     CricketInnings, CricketBattingPerformance, CricketBowlingPerformance,
@@ -92,7 +94,7 @@ def _thresholds(payload: dict, default: list[int]) -> list[int]:
     return sorted(set(values))
 
 
-def historical_player_forecast(player_id: int, payload: dict, db: Session = Depends(get_db)):
+def historical_player_forecast(player_id: int, payload: dict, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
     player = db.get(Player, player_id)
     if player is None:
         raise HTTPException(404, detail="player not found")
