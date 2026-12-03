@@ -155,3 +155,16 @@ Trained pre-match candidates now use three disjoint chronological windows:
 The registry stores calibration fixture IDs, window boundaries, calibration metrics and temperature separately from final holdout fixture IDs/metrics. Candidate promotion continues to require at least 20 untouched holdout fixtures and an identical holdout fixture set to the current champion; when both versions have calibration metadata, the calibration fixture IDs must also match. Temperature is not tuned on the final holdout, preventing the holdout from being used both to calibrate and evaluate the candidate.
 
 This is a calibration safeguard, not a guarantee of future accuracy. The current model remains an interpretable team-form baseline; venue, lineup, injury, weather and player availability features still require broader verified data integration and walk-forward validation.
+
+
+## Contextual pre-match feature set v2
+
+Newly trained candidates use `team-form-v2`, which retains the previous strictly time-aware team form, scoring/conceding averages and rest days, and adds:
+- Team win points at the target venue, where prior completed matches exist.
+- Team results in the target competition, where prior completed matches exist.
+- Recent form momentum (last three results compared with the preceding three).
+- Coverage counts for venue and competition history so the model can distinguish a measured rate from missing evidence.
+
+Every venue/competition feature is computed only from completed matches strictly before the target scheduled time. All additional source match IDs are included in the feature snapshot's provenance list and cutoff. Missing venue/competition history stays null in the snapshot and is mapped to zero only at the model-vector boundary, alongside explicit coverage counts.
+
+The feature version is incremented rather than mutating old snapshots. Existing `team-form-v1` champions remain loadable and are served with their original 12-feature vector; new candidates use v2. This avoids silently changing the meaning or dimensionality of an already-promoted model.
