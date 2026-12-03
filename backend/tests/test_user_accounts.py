@@ -41,7 +41,7 @@ class UserAccountTests(unittest.TestCase):
 
     def test_register_hashes_password_and_login_creates_revocable_session(self):
         user_data, token = self.create_user("first@example.com")
-        user = self.db.get(User, user_data["id"])
+        user = user_data
         self.assertNotEqual(user.password_hash, "correct horse battery staple")
         self.assertTrue(_verify_password("correct horse battery staple", user.password_hash))
         self.assertEqual(me(get_current_user("Bearer " + token, self.db))["email"], "first@example.com")
@@ -92,7 +92,7 @@ class UserAccountTests(unittest.TestCase):
 
     def test_notification_preferences_and_push_guard(self):
         user_data, _ = self.create_user("prefs@example.com")
-        user = self.db.get(User, user_data["id"])
+        user = user_data
         defaults = get_notification_preferences(self.db, user)
         self.assertTrue(defaults["in_app_enabled"])
         updated = update_notification_preferences(PreferenceUpdate(
@@ -105,7 +105,7 @@ class UserAccountTests(unittest.TestCase):
 
     def test_regular_user_cannot_pass_admin_role_check(self):
         user_data, _ = self.create_user("regular@example.com")
-        user = self.db.get(User, user_data["id"])
+        user = user_data
         with self.assertRaises(HTTPException) as ctx:
             require_admin(user)
         self.assertEqual(ctx.exception.status_code, 403)
