@@ -34,6 +34,8 @@ def _vector(features,sport,feature_set_version=FEATURE_SET_VERSION):
         ncontext("rain_probability"),ncontext("wind_kph")/150.0,
         ncontext("pitch_spin_friendly"),ncontext("pitch_seam_friendly"),
         ncontext("toss_winner_home"),ncontext("toss_decision_bat"),
+        ncontext("home_lineup_known"),ncontext("away_lineup_known"),
+        ncontext("weather_known"),ncontext("toss_known"),
     ]
 
 def _label(result,sport,home_name=None,away_name=None):
