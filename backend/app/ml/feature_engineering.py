@@ -1,8 +1,8 @@
 """Strictly time-aware match feature generation.
 
-Only completed matches with scheduled_at strictly before the target match's
-scheduled time may contribute to a snapshot. The target and future matches are
-never queried as feature evidence.
+Only completed matches and verified evidence available by the explicit feature
+as-of time may contribute to a snapshot. Inference uses prediction time; training
+uses the target match kickoff as its simulated information cutoff.
 """
 from __future__ import annotations
 import json
