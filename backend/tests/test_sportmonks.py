@@ -5,7 +5,8 @@ from io import BytesIO
 from types import SimpleNamespace
 
 from app.ingestion.sportmonks import (
-    ProviderError, SportmonksClient, normalize_cricket_fixture, normalize_football_fixture,\n    normalize_cricket_live_fixture, normalize_football_live_fixture,
+    ProviderError, SportmonksClient, normalize_cricket_fixture, normalize_football_fixture,
+    normalize_cricket_live_fixture, normalize_football_live_fixture,
 )
 
 
