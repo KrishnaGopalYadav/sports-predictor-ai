@@ -114,6 +114,19 @@ class SportmonksLiveNormalizerTests(unittest.TestCase):
         self.assertEqual(item["events"][0]["external_event_id"], "ball:8001")
         self.assertEqual(item["events"][-1]["event_type"], "score_snapshot")
 
+    def test_cricket_chase_target_uses_prior_innings_when_provider_omits_target(self):
+        item = normalize_cricket_live_fixture({
+            "id": 902, "localteam_id": 10, "visitorteam_id": 20,
+            "status": "2nd Innings", "total_overs": 20,
+            "runs": {"data": [
+                {"scoreboard": "S1", "team_id": 10, "score": 180, "wickets": 7, "overs": "20.0"},
+                {"scoreboard": "S2", "team_id": 20, "score": 90, "wickets": 2, "overs": "10.0"},
+            ]},
+        })
+        self.assertEqual(item["state"]["batting_team"], "away")
+        self.assertEqual(item["state"]["target"], 181)
+        self.assertEqual(item["state"]["balls_remaining"], 60)
+
     def test_live_normalizers_reject_missing_fixture_ids(self):
         with self.assertRaises(ValueError):
             normalize_football_live_fixture({})
