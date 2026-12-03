@@ -118,7 +118,8 @@ class TrainedModelTests(unittest.TestCase):
         features=json.loads(snapshot.features)
         self.assertEqual(len(_vector(features,"football","team-form-v3")),42)
         self.assertEqual(features["context"]["evidence_count"],0)
-        self.assertLessEqual(snapshot.as_of,now+timedelta(seconds=2))
+        snapshot_as_of=snapshot.as_of.replace(tzinfo=timezone.utc) if snapshot.as_of.tzinfo is None else snapshot.as_of
+        self.assertLessEqual(snapshot_as_of,now+timedelta(seconds=2))
         self.assertEqual(prediction["model_version"],"context-v3-test")
 
     def test_training_requires_sufficient_real_completed_matches(self):
