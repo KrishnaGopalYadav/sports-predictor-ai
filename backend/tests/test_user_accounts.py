@@ -50,7 +50,7 @@ class UserAccountTests(unittest.TestCase):
         user = user_data
         self.assertNotEqual(user.password_hash, "correct horse battery staple")
         self.assertTrue(_verify_password("correct horse battery staple", user.password_hash))
-        self.assertEqual(me(get_current_user("Bearer " + token, self.db))["email"], "first@example.com")
+        self.assertEqual(me(get_current_user("Bearer " + token, self.db, session_cookie=None, request=None))["email"], "first@example.com")
         login_response = Response()
         login_result = login(LoginRequest(email="first@example.com", password="correct horse battery staple"),
             self.db, response=login_response, request=None)
