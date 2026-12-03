@@ -4,6 +4,8 @@ from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from app.database import get_db
+from app.api.auth_routes import require_admin
+from app.user_models import User
 from app.sports.model_registry import ModelVersion
 from app.ml.trained_models import train_candidate, predict_with_champion
 from app.ml.model_monitoring import latest_model_monitoring, refresh_model_monitoring
@@ -12,7 +14,7 @@ from app.models import Match, MatchStatus, Team, Competition, Prediction
 router=APIRouter(prefix="/api/v1",tags=["trained models"])
 
 @router.post("/models/train")
-def train_model(payload:dict,db:Session=Depends(get_db)):
+def train_model(payload:dict,db:Session=Depends(get_db),admin: User = Depends(require_admin)):
     try:
         result=train_candidate(db,str(payload.get("sport","")))
         db.commit()
@@ -34,7 +36,7 @@ def list_models(sport:str|None=None,db:Session=Depends(get_db)):
         "log_loss":m.log_loss,"brier_score":m.brier_score,"created_at":m.created_at} for m in rows]
 
 @router.post("/models/{model_id}/promote")
-def promote_model(model_id:int,db:Session=Depends(get_db)):
+def promote_model(model_id:int,db:Session=Depends(get_db),admin: User = Depends(require_admin)):
     candidate=db.get(ModelVersion,model_id)
     if candidate is None: raise HTTPException(404,detail="model not found")
     if candidate.status!="candidate": raise HTTPException(409,detail="only candidates can be promoted")
@@ -66,7 +68,7 @@ def get_model_monitoring(model_id: int, limit: int = 30, db: Session = Depends(g
 
 
 @router.post("/models/monitoring/refresh")
-def refresh_monitoring(payload: dict | None = None, db: Session = Depends(get_db)):
+def refresh_monitoring(payload: dict | None = None, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
     data = payload or {}
     try:
         return refresh_model_monitoring(db, data.get("sport"),
@@ -77,7 +79,7 @@ def refresh_monitoring(payload: dict | None = None, db: Session = Depends(get_db
 
 
 @router.post("/models/{model_id}/rollback")
-def rollback_model(model_id: int, db: Session = Depends(get_db)):
+def rollback_model(model_id: int, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
     selected = db.get(ModelVersion, model_id)
     if selected is None:
         raise HTTPException(404, detail="model not found")
@@ -96,7 +98,7 @@ def rollback_model(model_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/matches/{match_id}/predict-trained")
-def predict_trained(match_id:int,db:Session=Depends(get_db)):
+def predict_trained(match_id:int,db:Session=Depends(get_db),admin: User = Depends(require_admin)):
     try:
         result=predict_with_champion(db,match_id)
         db.commit()
@@ -109,7 +111,7 @@ def predict_trained(match_id:int,db:Session=Depends(get_db)):
         raise HTTPException(422,detail=str(exc))
 
 @router.post("/predictions/generate-upcoming")
-def generate_upcoming_predictions(payload:dict,db:Session=Depends(get_db)):
+def generate_upcoming_predictions(payload:dict,db:Session=Depends(get_db),admin: User = Depends(require_admin)):
     sport=payload.get("sport")
     if sport not in (None,"cricket","football"): raise HTTPException(422,detail="sport must be cricket or football")
     horizon=max(1,min(int(payload.get("horizon_days",30)),180))
