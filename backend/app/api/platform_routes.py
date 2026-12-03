@@ -251,7 +251,7 @@ def _live_probs(sport, state, prior=None):
     return _blend_live_with_prior(score_probabilities, prior)
 
 @router.post("/matches/{match_id}/results")
-def ingest_completed_result(match_id:int,payload:dict,x_ingestion_token:str|None=Header(default=None),db:Session=Depends(get_db)):
+def ingest_completed_result(match_id:int,payload:dict,x_ingestion_token:str|None=Header(default=None),db:Session=Depends(get_db),admin: User = Depends(require_admin)):
     _guard(x_ingestion_token)
     match=db.get(Match,match_id)
     if match is None: raise HTTPException(404,detail="match not found")
@@ -276,7 +276,7 @@ def ingest_completed_result(match_id:int,payload:dict,x_ingestion_token:str|None
     return result
 
 @router.post("/matches/{match_id}/live/events")
-def ingest_live_events(match_id:int,payload:dict,x_ingestion_token:str|None=Header(default=None),db:Session=Depends(get_db)):
+def ingest_live_events(match_id:int,payload:dict,x_ingestion_token:str|None=Header(default=None),db:Session=Depends(get_db),admin: User = Depends(require_admin)):
     _guard(x_ingestion_token)
     match=db.get(Match,match_id)
     if match is None: raise HTTPException(404,detail="match not found")
@@ -482,7 +482,7 @@ def verify_match_evidence(evidence_id: int, verified_by: str = "local_researcher
 
 
 @router.get("/evidence/review-queue")
-def get_evidence_review_queue(status: str = "pending", limit: int = 100, db: Session = Depends(get_db)):
+def get_evidence_review_queue(status: str = "pending", limit: int = 100, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
     try:
         return {"status": status, "items": evidence_review_queue(db, status, limit)}
     except ValueError as exc:
