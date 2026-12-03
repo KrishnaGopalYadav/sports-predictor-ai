@@ -6,16 +6,18 @@ never queried as feature evidence.
 """
 from __future__ import annotations
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from statistics import mean
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.models import Match, MatchStatus, Team
+from app.models import Match, MatchStatus, Team, Player
 from app.sports.models import CricketInnings, FootballMatchStat
 from app.sports.feature_models import FeatureSnapshot
+from app.sports.evidence import evidence_as_of
 
-FEATURE_SET_VERSION = "team-form-v2"
+FEATURE_SET_VERSION = "team-form-v3"
+PREVIOUS_FEATURE_SET_VERSION = "team-form-v2"
 LEGACY_FEATURE_SET_VERSION = "team-form-v1"
 
 
@@ -116,6 +118,117 @@ def _team_features(db: Session, team: Team, matches: list[Match], lookback: int,
         "competition_win_rate": competition_rate,
         "recent_form_momentum": momentum,
     }, source_ids)
+
+
+
+def _utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
+def _evidence_features(db: Session, target: Match, as_of: datetime, home: Team, away: Team) -> dict:
+    records = evidence_as_of(db, target.id, as_of)
+    team_scores = {home.id: [], away.id: []}
+    lineup_confirmed = {home.id: 0.0, away.id: 0.0}
+    weather = {"rain_probability": None, "wind_kph": None,
+               "pitch_spin_friendly": 0.0, "pitch_seam_friendly": 0.0,
+               "toss_winner_home": 0.0, "toss_decision_bat": 0.0}
+    evidence_sources = []
+
+    def team_for(record: dict, value: dict) -> int | None:
+        key = record.get("subject_key")
+        if record.get("subject_type") == "team":
+            candidate = value.get("team_id", key)
+            if str(candidate) in {str(home.id), str(away.id)}:
+                return int(candidate)
+            if str(candidate).casefold() == home.name.casefold(): return home.id
+            if str(candidate).casefold() == away.name.casefold(): return away.id
+        if record.get("subject_type") == "player":
+            candidate = value.get("player_id", key)
+            player = None
+            try: player = db.get(Player, int(candidate))
+            except (TypeError, ValueError): pass
+            if player is None and candidate:
+                player = db.query(Player).filter(Player.name.ilike(str(candidate))).first()
+            team_id = value.get("team_id") or (player.team_id if player else None)
+            if team_id in (home.id, away.id):
+                return int(team_id)
+        return None
+
+    for record in records:
+        value = record.get("value") if isinstance(record.get("value"), dict) else {}
+        evidence_type = str(record.get("evidence_type", "")).lower()
+        confidence = float(record.get("confidence") or 0.0)
+        evidence_sources.append({
+            "evidence_id": record["id"], "evidence_type": evidence_type,
+            "subject_type": record["subject_type"], "subject_key": record.get("subject_key"),
+            "source_name": record["source_name"], "source_url": record.get("source_url"),
+            "confidence": confidence, "observed_at": record["observed_at"],
+            "verified_at": record.get("verified_at"), "value": value,
+        })
+        if confidence < 0.6:
+            continue
+        team_id = team_for(record, value)
+        if evidence_type in {"player_availability", "injury_status", "availability"} and team_id in team_scores:
+            status = str(value.get("status") or value.get("availability") or value.get("injury_status") or "").lower()
+            unavailable = 1.0 if status in {"out", "unavailable", "injured", "injury", "suspended"} else (
+                0.5 if status in {"doubtful", "questionable", "limited"} else (
+                    1.0 if value.get("available") is False else 0.0 if value.get("available") is True else None))
+            if unavailable is not None:
+                team_scores[team_id].append((unavailable, confidence))
+        elif evidence_type in {"lineup_confirmation", "lineup_status"} and team_id in lineup_confirmed:
+            status = str(value.get("status") or value.get("lineup_status") or "").lower()
+            if value.get("confirmed") is True or status in {"confirmed", "starting", "in_lineup", "announced"}:
+                lineup_confirmed[team_id] = 1.0
+        elif evidence_type in {"weather", "weather_forecast"}:
+            rain = value.get("rain_probability", value.get("precipitation_probability"))
+            wind = value.get("wind_kph", value.get("wind_speed_kph"))
+            try:
+                rain_value = float(rain) if rain is not None else None
+                if rain_value is not None and rain_value > 1: rain_value /= 100.0
+                if rain_value is not None: weather["rain_probability"] = max(0.0, min(1.0, rain_value))
+            except (TypeError, ValueError): pass
+            try:
+                wind_value = float(wind) if wind is not None else None
+                if wind_value is not None: weather["wind_kph"] = max(0.0, min(150.0, wind_value))
+            except (TypeError, ValueError): pass
+        elif evidence_type == "pitch_condition":
+            condition = str(value.get("condition") or value.get("type") or "").lower()
+            weather["pitch_spin_friendly"] = 1.0 if any(word in condition for word in ("spin", "slow", "dry")) else 0.0
+            weather["pitch_seam_friendly"] = 1.0 if any(word in condition for word in ("seam", "fast", "green")) else 0.0
+        elif evidence_type == "toss_result":
+            winner = str(value.get("winner") or value.get("winner_team") or "").lower()
+            if winner in {"home", str(home.id), home.name.lower()}: weather["toss_winner_home"] = 1.0
+            elif winner in {"away", str(away.id), away.name.lower()}: weather["toss_winner_home"] = -1.0
+            decision = str(value.get("decision") or "").lower()
+            if decision in {"bat", "batting"}: weather["toss_decision_bat"] = 1.0
+            elif decision in {"field", "bowl", "bowling"}: weather["toss_decision_bat"] = -1.0
+
+    def absence(team_id: int) -> tuple[float, float]:
+        values = team_scores[team_id]
+        if not values: return 0.0, 0.0
+        weight = sum(conf for _, conf in values)
+        score = sum(value * conf for value, conf in values) / weight if weight else 0.0
+        return score, min(1.0, len(values) / 11.0)
+
+    home_absence, home_coverage = absence(home.id)
+    away_absence, away_coverage = absence(away.id)
+    return {
+        "home_absence_score": round(home_absence, 6),
+        "away_absence_score": round(away_absence, 6),
+        "home_availability_coverage": round(home_coverage, 6),
+        "away_availability_coverage": round(away_coverage, 6),
+        "home_lineup_confirmed": lineup_confirmed[home.id],
+        "away_lineup_confirmed": lineup_confirmed[away.id],
+        "rain_probability": weather["rain_probability"],
+        "wind_kph": weather["wind_kph"],
+        "pitch_spin_friendly": weather["pitch_spin_friendly"],
+        "pitch_seam_friendly": weather["pitch_seam_friendly"],
+        "toss_winner_home": weather["toss_winner_home"],
+        "toss_decision_bat": weather["toss_decision_bat"],
+        "evidence_count": len(evidence_sources),
+        "evidence_as_of": as_of.isoformat(),
+        "evidence_sources": evidence_sources,
+    }
 
 
 def build_match_features(db: Session, match_id: int, lookback: int = 5, feature_set_version: str = FEATURE_SET_VERSION) -> dict:
