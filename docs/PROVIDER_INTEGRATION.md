@@ -207,3 +207,41 @@ Only structured, verified evidence types are mapped to numeric features; free te
 Inference uses the current prediction timestamp (capped at kickoff) as its feature cutoff; historical training uses kickoff as its simulated cutoff. Existing `team-form-v1` and `team-form-v2` champions retain their original 12- and 25-feature vectors. New `team-form-v3` candidates use 42 features. This is a versioned upgrade; existing champions are not silently reinterpreted.
 
 Structured evidence still requires an authorized human review process and trusted source integration. The document endpoint ingests supplied text and evidence; it does not crawl the web or independently verify a source. Evidence-derived features are experimental and require chronological backtesting before they can be trusted for production decisions.
+
+
+## Rolling model monitoring, drift and rollback
+
+Promoted champions are evaluated on later completed matches, using only predictions created before each match kickoff. The default rolling window is 90 days and the minimum sample size is 20. The monitor records log loss, multiclass Brier score, accuracy and expected calibration error (ECE), alongside the model's untouched holdout baseline.
+
+- `healthy`: enough later results and no configured drift threshold exceeded.
+- `warning`: rolling log loss or Brier score exceeds the holdout baseline by the configured relative/absolute tolerance, or ECE exceeds 0.15.
+- `insufficient_data`: fewer than 20 eligible post-promotion predictions; this is not reported as healthy.
+
+A warning with at least 35 eligible matches queues a candidate retraining job if no candidate or training job already exists. It never promotes a candidate automatically. Promotion remains explicit and requires the identical calibration and holdout fixture sets plus improvement in both holdout metrics.
+
+Monitoring endpoints:
+- `POST /api/v1/models/monitoring/refresh` to run a monitoring pass on demand.
+- `GET /api/v1/models/{model_id}/monitoring` to inspect rolling history.
+- `POST /api/v1/models/{model_id}/rollback` to manually restore a previously promoted model.
+
+The worker refreshes monitoring on `MODEL_MONITORING_REFRESH_SECONDS` (default 86400). New promotions retain the previous champion as `previous_champion`; rollback switches the active champion pointer without deleting either version. This is a manual safety mechanism, not an automatic circuit breaker. It requires sufficient later results and human review before taking action.
+
+
+## Verified match evidence and contextual feature set v3
+
+Research documents may optionally include `structured_evidence` (or `metadata.structured_evidence`) tied to a known `match_id`. Each item contains an `evidence_type`, optional `subject_type`/`subject_key`, a JSON object `value`, and optional `confidence`/`expires_at`. Ingestion creates a pending evidence record; it does not become a prediction input automatically.
+
+Evidence lifecycle:
+- `POST /api/v1/matches/{match_id}/evidence` records a claim.
+- `GET /api/v1/evidence/review-queue?status=pending|conflicted` lists claims awaiting review.
+- `POST /api/v1/evidence/{id}/verify?verified_by=...` verifies an unconflicted claim.
+- `POST /api/v1/evidence/{id}/resolve?decision=accept|reject&reviewed_by=...` resolves a conflict group.
+- `GET /api/v1/matches/{match_id}/evidence?as_of=...` returns verified, observed, published and unexpired claims available at the cutoff.
+
+A separate `verified_at` timestamp is persisted. Historical features require both observation and verification to have happened by the feature's as-of cutoff. Existing verified records from before this migration have no verification timestamp and are intentionally excluded rather than retroactively treated as reviewed.
+
+New candidates use `team-form-v3`, which extends v2 with verified evidence-derived features: home/away player unavailability and coverage, lineup-known/confirmed flags, rain probability, wind, pitch spin/seam indicators, toss winner/decision, and evidence count. The feature snapshot retains source evidence IDs and source attribution. Evidence with confidence below 0.6 is retained for provenance but does not influence the numeric context features. Only evidence tied to the target match is considered; unsupported or ambiguous subject-to-team mappings do not change team-level availability features.
+
+The prediction path uses the earlier of current prediction time and scheduled kickoff as its evidence cutoff. Chronological training uses each historical target's kickoff as the simulated cutoff. v1 and v2 champions continue to use their original 12- and 25-feature vectors; v3 uses a 42-feature vector.
+
+Human verification is currently a local research-workspace workflow, not a production role-based approval system. Do not expose the review endpoints publicly until authentication, authorization and reviewer audit controls are complete. Evidence remains experimental input: provider quality, source licensing, feature impact and model calibration still require validation.
