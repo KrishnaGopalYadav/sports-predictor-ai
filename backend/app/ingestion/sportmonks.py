@@ -447,7 +447,7 @@ def normalize_cricket_live_fixture(fixture: dict[str, Any]) -> dict[str, Any]:
 
 def fetch_cricket_livescores(client: SportmonksClient) -> list[dict[str, Any]]:
     url = "https://cricket.sportmonks.com/api/v2.0/livescores"
-    fixtures = client.fetch_all(url, {"include": "localteam,visitorteam,runs,balls,batting,bowling,lineup"})
+    fixtures = client.fetch_all(url, {"include": "localteam,visitorteam,runs,scoreboards,balls.batsman,balls.bowler,balls.team,batting,bowling,lineup"})
     return [normalize_cricket_live_fixture(item) for item in fixtures]
 
 
