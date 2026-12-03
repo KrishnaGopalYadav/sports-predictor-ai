@@ -1,10 +1,11 @@
 "use client";
 import {useEffect,useState} from "react";
 import {apiFetch} from "../../lib/api";
-import {AuthGate} from "../../components/AuthProvider";
+import {AuthGate,useAuth} from "../../components/AuthProvider";
 const API=process.env.NEXT_PUBLIC_API_BASE_URL||"http://localhost:8000";
 function freshness(value){if(value==="fresh")return "Fresh";if(value==="stale")return "Stale";if(value==="not_configured")return "Not configured";if(value==="configured_never_synced")return "Configured · awaiting first sync";if(value==="configured_no_active_feed_data")return "Configured · no live data yet";if(value==="configured_no_documents")return "Configured · awaiting documents";return value||"Unknown";}
 export default function Operations(){
+ const {user}=useAuth();
  const [jobs,setJobs]=useState([]),[alerts,setAlerts]=useState([]),[providers,setProviders]=useState(null),[error,setError]=useState(""),[unreadOnly,setUnreadOnly]=useState(false),[lastChecked,setLastChecked]=useState(null);
  async function load(){
   try{
@@ -16,7 +17,7 @@ export default function Operations(){
    setJobs(j);setAlerts(unreadOnly?n.filter(item=>!item.read_at):n);setProviders(p);setLastChecked(new Date());setError("");
   }catch(e){setError(e.message)}
  }
- useEffect(()=>{load();const timer=setInterval(load,30000);return()=>clearInterval(timer)},[unreadOnly]);
+ useEffect(()=>{if(user?.role!=="admin")return;load();const timer=setInterval(load,30000);return()=>clearInterval(timer)},[unreadOnly,user?.id,user?.role]);
  async function markRead(id){
   try{const r=await apiFetch("/api/v1/notifications/"+id+"/read",{method:"POST"});if(!r.ok)throw Error(await r.text());await load()}
   catch(e){setError(e.message)}
