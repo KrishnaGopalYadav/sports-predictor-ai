@@ -157,28 +157,74 @@ def sync_fixtures(payload: dict, x_ingestion_token: str | None = Header(default=
             "status":"completed","status_regressions_prevented":status_regressions_prevented,
             "note":"Normalized payloads persisted. Terminal fixture states are protected from stale scheduled/live updates. This endpoint does not fetch a provider itself."}
 
-def _live_probs(sport,state):
-    """Transparent experimental heuristics; not trained or calibrated probabilities."""
-    if sport == "football":
-        if not all(k in state for k in ("home_score","away_score","minute")): return None
-        minute=max(0.0,min(120.0,float(state["minute"])))
-        remaining=max(.08,(90-min(90,minute))/90)
-        gd=float(state["home_score"])-float(state["away_score"])
-        z=(gd*1.35+.12+(float(state.get("away_red_cards",0))-float(state.get("home_red_cards",0)))*.55)/math.sqrt(remaining+.12)
-        home=1/(1+math.exp(-max(-12,min(12,z))))
-        draw=max(.03,(1-abs(gd)/3)*(1-minute/110)*.32); draw=min(draw,1-home)
-        away=max(0,1-home-draw); total=home+draw+away
-        return {"home":home/total,"draw":draw/total,"away":away/total}
-    if not all(k in state for k in ("runs","wickets","balls_remaining","target","batting_team")): return None
-    balls=max(0,float(state["balls_remaining"])); wickets=max(0,min(10,float(state["wickets"])))
-    need=max(0,float(state["target"])-float(state["runs"]))
-    if balls == 0: batting=1.0 if need <= 0 else 0.0
-    else:
-        rr=need/balls*6; wf=max(.12,(10-wickets)/10); z=(3.2-rr)*.48+(wf-.5)*2
-        batting=1/(1+math.exp(-max(-12,min(12,z))))
-    home=batting if state["batting_team"]=="home" else 1-batting
-    return {"home":home,"draw":0.0,"away":1-home}
+def _blend_live_with_prior(score_probabilities, prior):
+    if not prior:
+        return score_probabilities
+    keys = ("home", "draw", "away")
+    weighted = {
+        key: max(1e-9, float(prior.get(key) or 0.0)) *
+             max(1e-9, float(score_probabilities.get(key) or 0.0))
+        for key in keys
+    }
+    total = sum(weighted.values())
+    return {key: value / total for key, value in weighted.items()} if total else score_probabilities
 
+
+def _pre_match_prediction_prior(db: Session, match: Match):
+    scheduled = match.scheduled_at
+    if scheduled.tzinfo is None:
+        scheduled = scheduled.replace(tzinfo=timezone.utc)
+    row = db.query(Prediction).filter(
+        Prediction.match_id == match.id,
+        Prediction.created_at < scheduled,
+    ).order_by(Prediction.created_at.desc(), Prediction.id.desc()).first()
+    if row is None:
+        return None
+    values = {
+        "home": max(0.0, float(row.probability_home or 0.0)),
+        "draw": max(0.0, float(row.probability_draw or 0.0)),
+        "away": max(0.0, float(row.probability_away or 0.0)),
+    }
+    total = sum(values.values())
+    if total <= 0:
+        return None
+    values = {key: value / total for key, value in values.items()}
+    return {"prediction_id": row.id, "model_version": row.model_version, "probabilities": values}
+
+
+def _live_probs(sport, state, prior=None):
+    """Experimental score-state heuristic optionally adjusted by a frozen pre-match prior."""
+    if sport == "football":
+        if not all(k in state for k in ("home_score", "away_score", "minute")):
+            return None
+        minute = max(0.0, min(120.0, float(state["minute"])))
+        remaining = max(.08, (90 - min(90, minute)) / 90)
+        gd = float(state["home_score"]) - float(state["away_score"])
+        z = (gd * 1.35 + .12 + (float(state.get("away_red_cards", 0)) -
+             float(state.get("home_red_cards", 0))) * .55) / math.sqrt(remaining + .12)
+        home = 1 / (1 + math.exp(-max(-12, min(12, z))))
+        draw = max(.03, (1 - abs(gd) / 3) * (1 - minute / 110) * .32)
+        draw = min(draw, 1 - home)
+        away = max(0, 1 - home - draw)
+        total = home + draw + away
+        score_probabilities = {"home": home / total, "draw": draw / total, "away": away / total}
+        return _blend_live_with_prior(score_probabilities, prior)
+
+    if not all(k in state for k in ("runs", "wickets", "balls_remaining", "target", "batting_team")):
+        return None
+    balls = max(0.0, float(state["balls_remaining"]))
+    wickets = max(0.0, min(10.0, float(state["wickets"])))
+    need = max(0.0, float(state["target"]) - float(state["runs"]))
+    if balls == 0:
+        batting = 1.0 if need <= 0 else 0.0
+    else:
+        required_rate = need / balls * 6
+        wicket_factor = max(.12, (10 - wickets) / 10)
+        z = (3.2 - required_rate) * .48 + (wicket_factor - .5) * 2
+        batting = 1 / (1 + math.exp(-max(-12, min(12, z))))
+    home = batting if state["batting_team"] == "home" else 1 - batting
+    score_probabilities = {"home": home, "draw": 0.0, "away": 1 - home}
+    return _blend_live_with_prior(score_probabilities, prior)
 
 @router.post("/matches/{match_id}/results")
 def ingest_completed_result(match_id:int,payload:dict,x_ingestion_token:str|None=Header(default=None),db:Session=Depends(get_db)):
@@ -232,6 +278,8 @@ def ingest_live_events(match_id:int,payload:dict,x_ingestion_token:str|None=Head
                 payload=json.dumps({"provider":provider,"external_event_id":external}),created_at=now))
         if occurred < last: older+=1; continue
         state.update(update); last=occurred
+    prior_record=_pre_match_prediction_prior(db,match)
+    prior=prior_record["probabilities"] if prior_record else None
     if inserted:
         if row is None:
             row=LiveMatchState(match_id=match_id,provider=provider,state_version=1,state=json.dumps(state,sort_keys=True),
@@ -240,7 +288,8 @@ def ingest_live_events(match_id:int,payload:dict,x_ingestion_token:str|None=Head
             row.provider,row.state,row.event_time,row.received_at=provider,json.dumps(state,sort_keys=True),last,now
             row.state_version+=1; row.stale_after_seconds=int(payload.get("stale_after_seconds",row.stale_after_seconds))
         match.status=MatchStatus.live
-        probs=_live_probs(match.sport.value,state)
+        probs=_live_probs(match.sport.value,state,prior)
+        model_version="inplay-prior-adjusted-heuristic-v2" if prior_record else "inplay-heuristic-v1"
         if probs:
             previous=db.query(LivePredictionSnapshot).filter_by(match_id=match_id).order_by(LivePredictionSnapshot.created_at.desc()).first()
             if previous:
@@ -249,15 +298,18 @@ def ingest_live_events(match_id:int,payload:dict,x_ingestion_token:str|None=Head
                 if max(abs(a-b) for a,b in zip(old,new))>=0.08:
                     db.add(UserNotification(match_id=match_id,notification_type="probability_movement",
                         title="Live probability moved",body="The experimental in-play estimate changed materially.",
-                        payload=json.dumps({"previous":old,"current":new,"model_version":"inplay-heuristic-v1"}),
+                        payload=json.dumps({"previous":old,"current":new,"model_version":model_version}),
                         created_at=now))
-            db.add(LivePredictionSnapshot(match_id=match_id,state_version=row.state_version,model_version="inplay-heuristic-v1",
+            snapshot_features={**state,"pre_match_prior":prior_record}
+            db.add(LivePredictionSnapshot(match_id=match_id,state_version=row.state_version,model_version=model_version,
                 probability_home=probs["home"],probability_draw=probs["draw"],probability_away=probs["away"],
-                feature_snapshot=json.dumps(state,sort_keys=True),status="experimental",created_at=now))
+                feature_snapshot=json.dumps(snapshot_features,sort_keys=True),status="experimental",created_at=now))
     db.commit()
     return {"match_id":match_id,"events_inserted":inserted,"duplicates":duplicates,"out_of_order_events":older,
-        "state_version":row.state_version if row else 0,"probabilities":_live_probs(match.sport.value,state),
-        "model_status":"experimental_heuristic_not_calibrated"}
+        "state_version":row.state_version if row else 0,"probabilities":_live_probs(match.sport.value,state,prior),
+        "pre_match_prior_used":bool(prior_record),
+        "pre_match_prediction_id":prior_record["prediction_id"] if prior_record else None,
+        "model_status":"experimental_prior_adjusted_not_calibrated" if prior_record else "experimental_heuristic_not_calibrated"}
 
 @router.get("/matches/{match_id}/live")
 def get_live_match(match_id:int,db:Session=Depends(get_db)):
@@ -268,10 +320,15 @@ def get_live_match(match_id:int,db:Session=Depends(get_db)):
     received=row.received_at if row.received_at.tzinfo else row.received_at.replace(tzinfo=timezone.utc)
     age=max(0,(datetime.now(timezone.utc)-received).total_seconds()); fresh=age<=row.stale_after_seconds
     latest=db.query(LivePredictionSnapshot).filter_by(match_id=match_id).order_by(LivePredictionSnapshot.created_at.desc()).first()
+    latest_features=json.loads(latest.feature_snapshot or "{}") if latest else {}
+    prior_record=latest_features.get("pre_match_prior") if isinstance(latest_features,dict) else None
     return {"match_id":match_id,"available":True,"fresh":fresh,"age_seconds":age,"state_version":row.state_version,
         "event_time":row.event_time,"state":json.loads(row.state),
         "prediction":({"home":latest.probability_home,"draw":latest.probability_draw,"away":latest.probability_away,
-                       "model_version":latest.model_version,"status":latest.status} if latest and fresh else None)}
+                       "model_version":latest.model_version,"status":latest.status,
+                       "pre_match_prior_used":bool(prior_record),
+                       "pre_match_prediction_id":prior_record.get("prediction_id") if prior_record else None}
+                      if latest and fresh else None)}
 
 def _chunks(text,size=900,overlap=120):
     clean=re.sub(r"\s+"," ",text).strip(); out=[]; start=0
