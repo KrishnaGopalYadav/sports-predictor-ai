@@ -116,16 +116,18 @@ def sync_fixtures(payload: dict, x_ingestion_token: str | None = Header(default=
             db.add(match); db.flush(); created += 1
         else: updated += 1
         was_completed = match.status == MatchStatus.completed
-        match.home_team_id, match.away_team_id, match.scheduled_at = home.id, away.id, scheduled
-        match.competition_id, match.raw_payload = competition.id if competition else None, json.dumps(item,sort_keys=True)
         incoming_status = MatchStatus(item["status"]) if item.get("status") in {s.value for s in MatchStatus} else None
-        if incoming_status is not None:
-            # Prevent delayed provider snapshots from reopening terminal fixtures.
-            if match.status in {MatchStatus.completed, MatchStatus.cancelled} and incoming_status in {
-                MatchStatus.scheduled, MatchStatus.live
-            }:
-                status_regressions_prevented += 1
-            else:
+        status_regression = match.status in {MatchStatus.completed, MatchStatus.cancelled} and incoming_status in {
+            MatchStatus.scheduled, MatchStatus.live
+        }
+        if status_regression:
+            # Keep terminal status and canonical fixture identity/timing intact.
+            # The stale payload is counted in the provider sync audit instead.
+            status_regressions_prevented += 1
+        else:
+            match.home_team_id, match.away_team_id, match.scheduled_at = home.id, away.id, scheduled
+            match.competition_id, match.raw_payload = competition.id if competition else None, json.dumps(item,sort_keys=True)
+            if incoming_status is not None:
                 match.status = incoming_status
         if item.get("result") is not None and match.status == MatchStatus.completed: match.result = str(item["result"])
         if item.get("result_data") and match.status == MatchStatus.completed: _persist_completed_stats(db,match,item["result_data"])
