@@ -122,7 +122,7 @@ def verify_evidence(db: Session, evidence_id: int, verified_by: str = "local_res
     row.verified_at = datetime.now(timezone.utc)
     row.verified_by = str(verified_by or "local_researcher")[:120]
     db.flush()
-    return {**serialize_evidence(row), "verified_by": verified_by}
+    return serialize_evidence(row)
 
 
 
