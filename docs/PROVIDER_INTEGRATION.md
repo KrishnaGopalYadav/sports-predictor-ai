@@ -93,3 +93,26 @@ No vendor has been selected or activated by this change. Once a vendor is select
 - Predictions must use only facts published/received by their `as_of` cutoff.
 - Final results enter historical training features only after verification and match completion.
 - In-play estimates remain labelled experimental until calibrated on chronological held-out live snapshots.
+
+
+## Sportmonks fixture adapter
+
+A first-party adapter is available for Sportmonks Cricket API v2.0 and Football API v3. It is activated only when the worker receives SPORTMONKS_API_TOKEN. The worker fetches the next 90 calendar days, follows provider pagination, normalizes stable fixture IDs/team names/statuses, and sends records through the existing idempotent fixture-sync path.
+
+Optional local configuration:
+
+    SPORTMONKS_API_TOKEN=your_private_token
+    SPORTMONKS_FOOTBALL_LEAGUE_IDS=501,271
+
+The token is passed only to Sportmonks requests; it is not written into provider payloads or application logs. Football league IDs are optional; when omitted, the adapter requests the leagues enabled for that subscription. The Cricket adapter requests the provider's available leagues for the same date window. The Operations page marks fixture ingestion configured when this token is present, but freshness still depends on a successful persisted sync.
+
+The adapter includes bounded pagination, same-provider-host pagination validation, HTTP 429/5xx retry/backoff, and fixture normalizers. It deliberately does not claim that provider access includes every league: the subscription's actual coverage controls the returned data. A token can be valid while a competition is not included in the account.
+
+**Live event polling is not yet implemented through Sportmonks.** The existing normalized live-event feed remains the live adapter contract; a separate Sportmonks live adapter must map cricket deliveries and football events into immutable internal event IDs and tested in-play state updates before enabling it.
+
+The direct API adapter uses Sportmonks' documented endpoints and response shapes:
+- Cricket fixtures: API v2.0 fixtures with localteam/visitorteam/league/season includes and starts_between filtering.
+- Football fixtures: API v3 fixtures/between/{start_date}/{end_date} with participants/league/season/state includes and optional fixtureLeagues filter.
+- Football date windows are kept below the provider's 100-day maximum.
+
+Review the current provider terms, competition coverage, rate limits and storage/derived-use rights before using this adapter beyond private testing.

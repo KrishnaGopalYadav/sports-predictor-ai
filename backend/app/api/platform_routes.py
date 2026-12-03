@@ -412,8 +412,10 @@ def provider_status(db: Session = Depends(get_db)):
         prefix = sport.upper()
         fixture_url = os.getenv(f"{prefix}_FIXTURE_FEED_URL", "").strip()
         live_url = os.getenv(f"{prefix}_LIVE_FEED_URL_TEMPLATE", "").strip()
-        token_configured = bool(os.getenv(f"{prefix}_PROVIDER_TOKEN", "").strip())
-        provider_name = os.getenv(f"{prefix}_PROVIDER_NAME", f"{sport}_normalized_feed")
+        sportmonks_configured = bool(os.getenv("SPORTMONKS_API_TOKEN", "").strip())
+        token_configured = bool(os.getenv(f"{prefix}_PROVIDER_TOKEN", "").strip() or sportmonks_configured)
+        provider_name = os.getenv(f"{prefix}_PROVIDER_NAME", f"sportmonks_{sport}" if sportmonks_configured else f"{sport}_normalized_feed")
+        fixture_configured = bool(fixture_url or sportmonks_configured)
         latest_fixture = (db.query(ProviderSync)
             .filter_by(sport=sport, sync_type="fixtures", status="completed")
             .order_by(ProviderSync.finished_at.desc()).first())
@@ -437,12 +439,12 @@ def provider_status(db: Session = Depends(get_db)):
             "sport": sport,
             "provider": provider_name,
             "fixtures": {
-                "configured": bool(fixture_url),
+                "configured": fixture_configured,
                 "last_success_at": latest_fixture.finished_at if latest_fixture else None,
                 "age_seconds": fixture_age,
                 "status": ("fresh" if fixture_age is not None and fixture_age <= 86400
                            else "stale" if fixture_age is not None
-                           else "configured_never_synced" if fixture_url else "not_configured"),
+                           else "configured_never_synced" if fixture_configured else "not_configured"),
                 "last_records_seen": latest_fixture.records_seen if latest_fixture else 0,
             },
             "live": {

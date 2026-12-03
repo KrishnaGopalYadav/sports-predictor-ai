@@ -16,14 +16,36 @@ def _fetch_json(url, token=""):
 def poll_fixtures(db,sport=None):
     from app.api.platform_routes import sync_fixtures
     results=[]
-    for code in (["cricket","football"] if sport is None else [sport]):
-        prefix=code.upper(); url=os.getenv(prefix+"_FIXTURE_FEED_URL","")
-        if not url: continue
-        data=_fetch_json(url,os.getenv(prefix+"_PROVIDER_TOKEN",""))
-        provider=os.getenv(prefix+"_PROVIDER_NAME",code+"_normalized_feed")
-        results.append(sync_fixtures({"provider":provider,"sport":code,"fixtures":data.get("fixtures",[])},
-            os.getenv("INGESTION_API_TOKEN"),db))
-    if not results: raise RuntimeError("no fixture feed configured; set CRICKET_FIXTURE_FEED_URL and/or FOOTBALL_FIXTURE_FEED_URL")
+    token=os.getenv("SPORTMONKS_API_TOKEN","").strip()
+    if token:
+        from app.ingestion.sportmonks import SportmonksClient, fetch_cricket_fixtures, fetch_football_fixtures
+        client=SportmonksClient(token)
+        start=datetime.now(timezone.utc).date()
+        end=start+timedelta(days=89)
+        start_text,end_text=start.isoformat(),end.isoformat()
+        codes=["cricket","football"] if sport is None else [sport]
+        for code in codes:
+            if code=="cricket":
+                fixtures=fetch_cricket_fixtures(client,start_text,end_text)
+                provider="sportmonks_cricket"
+            elif code=="football":
+                league_ids=[int(value.strip()) for value in os.getenv("SPORTMONKS_FOOTBALL_LEAGUE_IDS","").split(",") if value.strip()]
+                fixtures=fetch_football_fixtures(client,start_text,end_text,league_ids or None)
+                provider="sportmonks_football"
+            else:
+                continue
+            results.append(sync_fixtures({"provider":provider,"sport":code,"fixtures":fixtures},
+                os.getenv("INGESTION_API_TOKEN"),db))
+    else:
+        for code in (["cricket","football"] if sport is None else [sport]):
+            prefix=code.upper(); url=os.getenv(prefix+"_FIXTURE_FEED_URL","")
+            if not url: continue
+            data=_fetch_json(url,os.getenv(prefix+"_PROVIDER_TOKEN",""))
+            provider=os.getenv(prefix+"_PROVIDER_NAME",code+"_normalized_feed")
+            results.append(sync_fixtures({"provider":provider,"sport":code,"fixtures":data.get("fixtures",[])},
+                os.getenv("INGESTION_API_TOKEN"),db))
+    if not results:
+        raise RuntimeError("configure SPORTMONKS_API_TOKEN or a normalized CRICKET/FOOTBALL_FIXTURE_FEED_URL")
     return results
 
 def poll_live(db,sport=None):
