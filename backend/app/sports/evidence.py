@@ -82,7 +82,7 @@ def ingest_evidence(db: Session, payload: dict) -> dict:
         MatchEvidence.evidence_type == evidence_type,
         MatchEvidence.subject_type == subject_type,
         MatchEvidence.subject_key == subject_key,
-        MatchEvidence.status.in_(["pending", "verified"]),
+        MatchEvidence.status.in_(["pending", "verified", "conflicted"]),
     )).all()
     conflicts = []
     for candidate in candidates:
