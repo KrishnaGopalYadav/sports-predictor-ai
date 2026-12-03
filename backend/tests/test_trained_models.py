@@ -9,6 +9,8 @@ from app.sports.model_registry import ModelVersion
 from app.sports.feature_models import FeatureSnapshot
 import json
 from app.ml.trained_models import train_candidate, predict_with_champion, _vector
+from app.sports.evidence import ingest_evidence, verify_evidence
+from app.sports.evidence_models import MatchEvidence
 
 class TrainedModelTests(unittest.TestCase):
     def setUp(self):
@@ -83,6 +85,42 @@ class TrainedModelTests(unittest.TestCase):
         context_snapshot=self.db.query(FeatureSnapshot).filter_by(match_id=target.id,feature_set_version="team-form-v2").one()
         self.assertEqual(len(_vector(json.loads(context_snapshot.features),"football","team-form-v2")),25)
         self.assertEqual(prediction["model_version"],"context-v2-test")
+
+    def test_v3_champion_uses_prediction_time_not_future_kickoff_for_evidence(self):
+        home=Team(sport=Sport.football,name="Evidence Home")
+        away=Team(sport=Sport.football,name="Evidence Away")
+        self.db.add_all([home,away]); self.db.flush()
+        now=datetime.now(timezone.utc)
+        target=Match(sport=Sport.football,home_team_id=home.id,away_team_id=away.id,
+            scheduled_at=now+timedelta(days=7),status=MatchStatus.scheduled)
+        self.db.add(target); self.db.flush()
+        model=ModelVersion(sport="football",model_name="Context v3",model_version="context-v3-test",
+            feature_set_version="team-form-v3",classes_json=json.dumps(["home","draw","away"]),
+            test_match_ids_json="[]",means_json=json.dumps([0.0]*42),scales_json=json.dumps([1.0]*42),
+            coefficients_json=json.dumps([[0.0]*42 for _ in range(3)]),intercepts_json=json.dumps([0.0]*3),
+            temperature=1.0,train_count=20,test_count=20,log_loss=1.0,brier_score=0.6,
+            status="champion",train_cutoff=now-timedelta(days=90),
+            test_start=now-timedelta(days=80),created_at=now-timedelta(days=70))
+        self.db.add(model); self.db.commit()
+        evidence=ingest_evidence(self.db,{
+            "match_id":target.id,"evidence_type":"player_availability","subject_type":"team",
+            "subject_key":str(home.id),"value":{"status":"injured"},"source_name":"club",
+            "observed_at":now.isoformat(),"expires_at":(now+timedelta(days=8)).isoformat(),
+            "confidence":0.95})
+        self.db.commit()
+        verify_evidence(self.db,evidence["id"])
+        row=self.db.get(MatchEvidence,evidence["id"])
+        row.verified_at=now+timedelta(hours=1)
+        self.db.commit()
+        prediction=predict_with_champion(self.db,target.id)
+        snapshot=self.db.query(FeatureSnapshot).filter_by(
+            match_id=target.id,feature_set_version="team-form-v3").one()
+        features=json.loads(snapshot.features)
+        self.assertEqual(len(_vector(features,"football","team-form-v3")),42)
+        self.assertEqual(features["context"]["evidence_count"],0)
+        snapshot_as_of=snapshot.as_of.replace(tzinfo=timezone.utc) if snapshot.as_of.tzinfo is None else snapshot.as_of
+        self.assertLessEqual(snapshot_as_of,now+timedelta(seconds=2))
+        self.assertEqual(prediction["model_version"],"context-v3-test")
 
     def test_training_requires_sufficient_real_completed_matches(self):
         a,b=Team(sport=Sport.cricket,name="A"),Team(sport=Sport.cricket,name="B")

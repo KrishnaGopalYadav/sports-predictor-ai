@@ -225,3 +225,23 @@ Monitoring endpoints:
 - `POST /api/v1/models/{model_id}/rollback` to manually restore a previously promoted model.
 
 The worker refreshes monitoring on `MODEL_MONITORING_REFRESH_SECONDS` (default 86400). New promotions retain the previous champion as `previous_champion`; rollback switches the active champion pointer without deleting either version. This is a manual safety mechanism, not an automatic circuit breaker. It requires sufficient later results and human review before taking action.
+
+ 
+## Verified match evidence and contextual feature set v3
+
+Research documents may optionally include `structured_evidence` (or `metadata.structured_evidence`) tied to a known `match_id`. Each item contains an `evidence_type`, optional `subject_type`/`subject_key`, a JSON object `value`, and optional `confidence`/`expires_at`. Ingestion creates a pending evidence record; it does not become a prediction input automatically.
+
+Evidence lifecycle:
+- `POST /api/v1/matches/{match_id}/evidence` records a claim.
+- `GET /api/v1/evidence/review-queue?status=pending|conflicted` lists claims awaiting review.
+- `POST /api/v1/evidence/{id}/verify?verified_by=...` verifies an unconflicted claim.
+- `POST /api/v1/evidence/{id}/resolve?decision=accept|reject&reviewed_by=...` resolves a conflict group.
+- `GET /api/v1/matches/{match_id}/evidence?as_of=...` returns verified, observed, published and unexpired claims available at the cutoff.
+
+A separate `verified_at` timestamp is persisted. Historical features require both observation and verification to have happened by the feature's as-of cutoff. Existing verified records from before this migration have no verification timestamp and are intentionally excluded rather than retroactively treated as reviewed.
+
+New candidates use `team-form-v3`, which extends v2 with verified player availability, lineup-known/confirmed, weather, pitch and toss context features with confidence/coverage indicators and evidence provenance. Evidence with confidence below 0.6 is retained for provenance but does not influence numeric context features. Unsupported or ambiguous subject-to-team mappings do not change team-level availability features.
+
+Inference uses the earlier of current prediction time and scheduled kickoff as its evidence cutoff. Chronological training uses each historical target's kickoff as the simulated cutoff. v1 and v2 champions retain their original 12- and 25-feature vectors; v3 uses a 42-feature vector.
+
+Human verification is currently a local research-workspace workflow, not production role-based approval. Do not expose the review endpoints publicly until authentication, authorization and reviewer audit controls are complete. Evidence features remain experimental and require source coverage, feature ablation and calibration validation.
