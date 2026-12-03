@@ -1,13 +1,10 @@
-from fastapi import Depends, FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from .config import settings
-from .database import Base, engine, get_db, SessionLocal
-from .auth import auth_requirement, authenticate_access_token
-from . import auth_models  # noqa: F401
+from .database import Base, engine, get_db
 from . import models  # noqa: F401
 from .sports import learning_models, feature_models, backtest_models, evidence_models, platform_models, model_registry  # noqa: F401
 from .sports.registry import build_default_registry
@@ -15,7 +12,6 @@ from .api.routes import router as api_router
 from .api.platform_routes import router as platform_api_router
 from .api.model_routes import router as model_api_router
 from .api.player_routes import router as player_api_router
-from .api.auth_routes import router as auth_api_router
 
 app = FastAPI(title=settings.app_name, version="0.2.0")
 app.add_middleware(
@@ -29,41 +25,19 @@ app.include_router(api_router)
 app.include_router(platform_api_router)
 app.include_router(model_api_router)
 app.include_router(player_api_router)
-app.include_router(auth_api_router)
 sport_registry = build_default_registry()
-
-
-
-@app.middleware("http")
-async def enforce_api_auth(request: Request, call_next):
-    requirement = auth_requirement(request.url.path, request.method)
-    if requirement is None:
-        return await call_next(request)
-    authorization = request.headers.get("authorization", "")
-    scheme, _, token = authorization.partition(" ")
-    if scheme.lower() != "bearer" or not token:
-        return JSONResponse(status_code=401, content={"detail": "bearer authentication required"})
-    db = SessionLocal()
-    try:
-        try:
-            user = authenticate_access_token(db, token)
-        except RuntimeError as exc:
-            return JSONResponse(status_code=503, content={"detail": str(exc)})
-        if user is None:
-            return JSONResponse(status_code=401, content={"detail": "access token is invalid, expired or revoked"})
-        if requirement == "admin" and user.role != "admin":
-            return JSONResponse(status_code=403, content={"detail": "administrator role required"})
-        request.state.user = user
-    finally:
-        db.close()
-    return await call_next(request)
 
 
 @app.on_event("startup")
 def create_legacy_core_tables() -> None:
     # Existing Phase 0/1 core tables remain bootstrapped here for backwards compatibility.
     # New sport-specific tables are managed by Alembic: cd backend && alembic upgrade head.
-    Base.metadata.create_all(bind=engine)
+    legacy_tables = [
+        models.Team.__table__, models.Player.__table__, models.Venue.__table__,
+        models.Competition.__table__, models.Match.__table__, models.MatchEvent.__table__,
+        models.Prediction.__table__,
+    ]
+    Base.metadata.create_all(bind=engine, tables=legacy_tables)
 
 
 @app.get("/health")
