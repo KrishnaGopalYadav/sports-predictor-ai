@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.sports.model_registry import ModelVersion
 from app.ml.trained_models import train_candidate, predict_with_champion
+from app.ml.model_monitoring import latest_model_monitoring, refresh_model_monitoring
 from app.models import Match, MatchStatus, Team, Competition, Prediction
 
 router=APIRouter(prefix="/api/v1",tags=["trained models"])
@@ -48,11 +49,51 @@ def promote_model(model_id:int,db:Session=Depends(get_db)):
             raise HTTPException(409,detail="candidate and champion calibration fixtures differ; compare candidates on identical calibration fixtures")
         if candidate.log_loss>=champion.log_loss or candidate.brier_score>champion.brier_score:
             raise HTTPException(409,detail="candidate did not improve both champion metrics on the identical holdout")
-    if champion: champion.status="retired"
+    if champion: champion.status="previous_champion"
     candidate.status="champion"
     db.commit()
     return {"model_id":candidate.id,"model_version":candidate.model_version,"status":"champion",
         "previous_champion_id":champion.id if champion else None,"note":"Promotion is explicit and auditable; evaluate on future untouched matches."}
+
+
+@router.get("/models/{model_id}/monitoring")
+def get_model_monitoring(model_id: int, limit: int = 30, db: Session = Depends(get_db)):
+    model = db.get(ModelVersion, model_id)
+    if model is None:
+        raise HTTPException(404, detail="model not found")
+    return {"model_id": model.id, "model_version": model.model_version,
+            "items": latest_model_monitoring(db, model_id, limit)}
+
+
+@router.post("/models/monitoring/refresh")
+def refresh_monitoring(payload: dict | None = None, db: Session = Depends(get_db)):
+    data = payload or {}
+    try:
+        return refresh_model_monitoring(db, data.get("sport"),
+            int(data.get("window_days", 90)), int(data.get("min_samples", 20)))
+    except (TypeError, ValueError) as exc:
+        db.rollback()
+        raise HTTPException(422, detail=str(exc))
+
+
+@router.post("/models/{model_id}/rollback")
+def rollback_model(model_id: int, db: Session = Depends(get_db)):
+    selected = db.get(ModelVersion, model_id)
+    if selected is None:
+        raise HTTPException(404, detail="model not found")
+    if selected.status not in {"previous_champion", "retired"}:
+        raise HTTPException(409, detail="only a previously promoted model can be restored")
+    current = db.query(ModelVersion).filter_by(sport=selected.sport, status="champion").order_by(
+        ModelVersion.created_at.desc()).first()
+    if current is None:
+        raise HTTPException(409, detail="no current champion exists to roll back")
+    current.status = "previous_champion"
+    selected.status = "champion"
+    db.commit()
+    return {"restored_model_id": selected.id, "restored_model_version": selected.model_version,
+            "previous_current_champion_id": current.id, "status": "champion",
+            "note": "Manual rollback only; review monitoring history and re-run chronological validation."}
+
 
 @router.post("/matches/{match_id}/predict-trained")
 def predict_trained(match_id:int,db:Session=Depends(get_db)):
