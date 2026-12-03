@@ -2,6 +2,7 @@
 import hashlib
 import hmac
 import os
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, Header, HTTPException
@@ -40,7 +41,7 @@ class RegisterRequest(BaseModel):
     password: str = Field(min_length=12, max_length=128)
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+    email: str = Field(min_length=3, max_length=320)
     password: str = Field(min_length=1, max_length=128)
 
 def _session_response(db: Session, user: User):
@@ -66,7 +67,6 @@ def get_current_user(authorization: str | None = Header(default=None), db: Sessi
     user = db.get(User, session.user_id)
     if user is None or not user.is_active:
         raise HTTPException(401, detail="account unavailable")
-    session.last_seen_at = now
     return user
 
 def require_admin(user: User = Depends(get_current_user)) -> User:
@@ -77,7 +77,7 @@ def require_admin(user: User = Depends(get_current_user)) -> User:
 @router.post("/register", status_code=201)
 def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     email = str(payload.email).strip().lower()
-    if not __import__("re").fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", email):
+    if not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", email):
         raise HTTPException(422, detail="a valid email address is required")
     if db.query(User).filter_by(email=email).first():
         raise HTTPException(409, detail="an account with this email already exists")
