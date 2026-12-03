@@ -66,7 +66,7 @@ from app.ml.simulation import player_forecast, run_simulation
 
 
 @router.post("/players/predict")
-def predict_player(payload: dict, db: Session = Depends(get_db)):
+def predict_player(payload: dict, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
     match_id, player_id = payload.get("match_id"), payload.get("player_id")
     if match_id is not None and db.get(Match, int(match_id)) is None:
         raise HTTPException(status_code=404, detail="match not found")
@@ -281,7 +281,7 @@ from app.ml.post_match_learning import evaluate_completed_match
 
 
 @router.post("/matches/{match_id}/evaluate")
-def evaluate_match_after_result(match_id: int, db: Session = Depends(get_db)):
+def evaluate_match_after_result(match_id: int, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
     try:
         result = evaluate_completed_match(db, match_id)
         db.commit()
