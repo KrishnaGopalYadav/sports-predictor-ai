@@ -143,3 +143,15 @@ The worker's cadence is controlled by `RESULT_POLL_SECONDS` (default 3600). It s
 Cricket draws/no-results are not converted into a false home/away win. The current cricket prediction/evaluation classes are binary, so a drawn or no-result match is retained as such and excluded from binary prediction scoring. Provider-revised DLS targets and complete historical scorecard coverage depend on the subscription response.
 
 Official references: [Cricket fixture includes and nested scorecards](https://docs.sportmonks.com/v2/cricket-api/our-api/fixtures/get-all-fixtures), [Cricket scoreboards](https://docs.sportmonks.com/v2/cricket-api/relationships/scoreboards), [Football fixture details](https://docs.sportmonks.com/v3/endpoints-and-entities/endpoints/fixtures/get-fixture-by-id), and [Football player fixture statistics](https://docs.sportmonks.com/v3/tutorials-and-guides/tutorials/statistics/fixture-statistics).
+
+
+## Chronological probability calibration
+
+Trained pre-match candidates now use three disjoint chronological windows:
+1. Training window: fit model coefficients and feature scaling.
+2. Calibration window: choose a softmax temperature from a bounded grid (0.50–3.00) by minimizing calibration log loss.
+3. Untouched holdout window: report final log loss and Brier score after applying the selected temperature.
+
+The registry stores calibration fixture IDs, window boundaries, calibration metrics and temperature separately from final holdout fixture IDs/metrics. Candidate promotion continues to require at least 20 untouched holdout fixtures and an identical holdout fixture set to the current champion; when both versions have calibration metadata, the calibration fixture IDs must also match. Temperature is not tuned on the final holdout, preventing the holdout from being used both to calibrate and evaluate the candidate.
+
+This is a calibration safeguard, not a guarantee of future accuracy. The current model remains an interpretable team-form baseline; venue, lineup, injury, weather and player availability features still require broader verified data integration and walk-forward validation.

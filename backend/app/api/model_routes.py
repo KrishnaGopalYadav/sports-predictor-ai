@@ -28,7 +28,8 @@ def list_models(sport:str|None=None,db:Session=Depends(get_db)):
         q=q.filter_by(sport=sport)
     rows=q.order_by(ModelVersion.created_at.desc()).limit(100).all()
     return [{"id":m.id,"sport":m.sport,"model_name":m.model_name,"model_version":m.model_version,
-        "status":m.status,"train_count":m.train_count,"test_count":m.test_count,
+        "status":m.status,"train_count":m.train_count,"calibration_count":m.calibration_count,"test_count":m.test_count,
+        "temperature":m.temperature,"calibration_log_loss":m.calibration_log_loss,"calibration_brier":m.calibration_brier,
         "log_loss":m.log_loss,"brier_score":m.brier_score,"created_at":m.created_at} for m in rows]
 
 @router.post("/models/{model_id}/promote")
@@ -41,6 +42,10 @@ def promote_model(model_id:int,db:Session=Depends(get_db)):
     if champion:
         if json.loads(candidate.test_match_ids_json) != json.loads(champion.test_match_ids_json):
             raise HTTPException(409,detail="candidate and champion holdout fixtures differ; promotion requires identical test fixtures")
+        candidate_calibration=json.loads(candidate.calibration_match_ids_json or "[]")
+        champion_calibration=json.loads(champion.calibration_match_ids_json or "[]")
+        if candidate_calibration and champion_calibration and candidate_calibration != champion_calibration:
+            raise HTTPException(409,detail="candidate and champion calibration fixtures differ; compare candidates on identical calibration fixtures")
         if candidate.log_loss>=champion.log_loss or candidate.brier_score>champion.brier_score:
             raise HTTPException(409,detail="candidate did not improve both champion metrics on the identical holdout")
     if champion: champion.status="retired"

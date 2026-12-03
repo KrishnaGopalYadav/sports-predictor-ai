@@ -53,6 +53,20 @@ def _metrics(probabilities,labels):
         losses.append(-math.log(max(eps,p[y]))); briers.append(sum((p[c]-(1 if c==y else 0))**2 for c in range(len(p))))
     return sum(losses)/len(losses),sum(briers)/len(briers)
 
+def _calibrate_temperature(rows,means,scales,w,b):
+    """Choose a softmax temperature on a separate chronological calibration window."""
+    labels=[row[2] for row in rows]
+    best=None
+    for step in range(51):
+        temperature=0.5+step*0.05
+        probabilities=[_predict(row[1],means,scales,w,b,temperature) for row in rows]
+        logloss,brier=_metrics(probabilities,labels)
+        candidate=(logloss,brier,abs(temperature-1.0),temperature)
+        if best is None or candidate<best:
+            best=candidate
+    return best[3],best[0],best[1]
+
+
 def train_candidate(db,sport):
     if sport not in ("cricket","football"): raise ValueError("sport must be cricket or football")
     matches=db.query(Match).filter(Match.sport==sport,Match.status==MatchStatus.completed).order_by(Match.scheduled_at.asc(),Match.id.asc()).all()
@@ -66,25 +80,36 @@ def train_candidate(db,sport):
             build_match_features(db,match.id)
             snapshot=db.query(FeatureSnapshot).filter_by(match_id=match.id,feature_set_version=FEATURE_SET_VERSION).first()
         rows.append((match,_vector(json.loads(snapshot.features),sport),label))
-    if len(rows)<30: raise ValueError(f"need at least 30 completed matches with supported results; found {len(rows)}")
-    split=max(20,int(len(rows)*.8))
-    if len(rows)-split<5: split=len(rows)-5
-    train,test=rows[:split],rows[split:]
+    if len(rows)<35: raise ValueError(f"need at least 35 completed matches with supported results for train/calibration/holdout splits; found {len(rows)}")
+    test_count=max(5,int(len(rows)*.2))
+    calibration_count=max(5,int(len(rows)*.1))
+    train_count=len(rows)-test_count-calibration_count
+    if train_count<20: raise ValueError("at least twenty chronological training matches are required")
+    train=rows[:train_count]
+    calibration=rows[train_count:train_count+calibration_count]
+    test=rows[train_count+calibration_count:]
     classes=["home","away"] if sport=="cricket" else ["home","draw","away"]
     if len({r[2] for r in train})<len(classes): raise ValueError("training window does not contain every outcome class")
     means,scales,w,b=_fit([r[1] for r in train],[r[2] for r in train],len(classes))
-    probs=[_predict(r[1],means,scales,w,b) for r in test]
+    temperature,calibration_logloss,calibration_brier=_calibrate_temperature(calibration,means,scales,w,b)
+    probs=[_predict(r[1],means,scales,w,b,temperature) for r in test]
     logloss,brier=_metrics(probs,[r[2] for r in test])
     version=f"{sport}-softmax-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')}"
     model=ModelVersion(sport=sport,model_name="Chronological team-form softmax",model_version=version,
         feature_set_version=FEATURE_SET_VERSION,classes_json=json.dumps(classes),test_match_ids_json=json.dumps([r[0].id for r in test]),means_json=json.dumps(means),
-        scales_json=json.dumps(scales),coefficients_json=json.dumps(w),intercepts_json=json.dumps(b),temperature=1.0,
+        scales_json=json.dumps(scales),coefficients_json=json.dumps(w),intercepts_json=json.dumps(b),temperature=temperature,
+        calibration_match_ids_json=json.dumps([r[0].id for r in calibration]),calibration_count=len(calibration),
+        calibration_log_loss=calibration_logloss,calibration_brier=calibration_brier,
+        calibration_start=calibration[0][0].scheduled_at,calibration_cutoff=calibration[-1][0].scheduled_at,
         train_count=len(train),test_count=len(test),log_loss=logloss,brier_score=brier,status="candidate",
         train_cutoff=train[-1][0].scheduled_at,test_start=test[0][0].scheduled_at,created_at=datetime.now(timezone.utc))
     db.add(model); db.flush()
     return {"model_id":model.id,"model_version":version,"sport":sport,"status":"candidate",
-        "train_count":len(train),"test_count":len(test),"log_loss":logloss,"brier_score":brier,
-        "train_cutoff":model.train_cutoff,"test_start":model.test_start,"classes":classes,
+        "train_count":len(train),"calibration_count":len(calibration),"test_count":len(test),
+        "temperature":temperature,"calibration_log_loss":calibration_logloss,"calibration_brier":calibration_brier,
+        "log_loss":logloss,"brier_score":brier,"train_cutoff":model.train_cutoff,
+        "calibration_start":model.calibration_start,"calibration_cutoff":model.calibration_cutoff,
+        "test_start":model.test_start,"classes":classes,
         "note":"Chronological holdout metrics; not a guarantee of future performance."}
 
 def predict_with_champion(db,match_id):
