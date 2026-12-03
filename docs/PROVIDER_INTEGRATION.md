@@ -245,3 +245,8 @@ New candidates use `team-form-v3`, which extends v2 with verified player availab
 Inference uses the earlier of current prediction time and scheduled kickoff as its evidence cutoff. Chronological training uses each historical target's kickoff as the simulated cutoff. v1 and v2 champions retain their original 12- and 25-feature vectors; v3 uses a 42-feature vector.
 
 Human verification is currently a local research-workspace workflow, not production role-based approval. Do not expose the review endpoints publicly until authentication, authorization and reviewer audit controls are complete. Evidence features remain experimental and require source coverage, feature ablation and calibration validation.
+
+
+## Fixture state reconciliation
+
+A provider sync may re-send delayed fixture snapshots. The normalized fixture ingestion protects terminal `completed` and `cancelled` matches from regressing to `scheduled` or `live`; terminal-to-terminal corrections (for example, a cancelled fixture later confirmed completed) remain possible. The sync response and provider-sync audit detail report how many regressions were prevented. A provider that legitimately reopens a terminal fixture should use a new stable fixture identity or a separately reviewed correction workflow rather than relying on a stale status payload.
