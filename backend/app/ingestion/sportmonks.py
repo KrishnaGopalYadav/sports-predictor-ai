@@ -309,6 +309,16 @@ def _football_state(fixture: dict[str, Any]) -> dict[str, Any]:
     return state
 
 
+def _event_time(item: dict[str, Any], fallback: str | None = None) -> str:
+    value = item.get("updated_at") or item.get("created_at") or item.get("occurred_at") or fallback
+    if value:
+        try:
+            return _iso_utc(value)
+        except (TypeError, ValueError):
+            pass
+    return datetime.now(timezone.utc).isoformat()
+
+
 def normalize_football_live_fixture(fixture: dict[str, Any]) -> dict[str, Any]:
     fixture_id = fixture.get("id")
     if fixture_id is None:
