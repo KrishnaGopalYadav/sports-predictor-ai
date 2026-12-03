@@ -217,6 +217,10 @@ def run_once():
             elif job.job_type=="model_training":
                 from app.ml.trained_models import train_candidate
                 train_candidate(db,str(payload["sport"]))
+            elif job.job_type=="model_monitoring":
+                from app.ml.model_monitoring import refresh_model_monitoring
+                refresh_model_monitoring(db,payload.get("sport"),int(payload.get("window_days",90)),
+                    int(payload.get("min_samples",20)))
             elif job.job_type=="fixture_sync": poll_fixtures(db,payload.get("sport"))
             elif job.job_type=="live_refresh": poll_live(db,payload.get("sport"))
             elif job.job_type=="research_ingestion": poll_research(db)
@@ -237,7 +241,8 @@ def main():
     research_interval=max(300,int(os.getenv("RESEARCH_POLL_SECONDS","3600")))
     prediction_interval=max(300,int(os.getenv("PREDICTION_REFRESH_SECONDS","21600")))
     result_interval=max(300,int(os.getenv("RESULT_POLL_SECONDS","3600")))
-    next_live=next_fixture=next_research=next_prediction=next_result=0.0
+    monitoring_interval=max(3600,int(os.getenv("MODEL_MONITORING_REFRESH_SECONDS","86400")))
+    next_live=next_fixture=next_research=next_prediction=next_result=next_monitoring=0.0
     while True:
         now=time.monotonic()
         if now>=next_fixture:
@@ -278,6 +283,17 @@ def main():
                 except Exception as exc: print("completed result sync:",str(exc),flush=True)
             finally: db.close()
             next_result=now+result_interval
+        if now>=next_monitoring:
+            db=SessionLocal()
+            try:
+                try:
+                    from app.ml.model_monitoring import refresh_model_monitoring
+                    result=refresh_model_monitoring(db)
+                    if result.get("models_monitored"):
+                        print("model monitoring:",json.dumps(result),flush=True)
+                except Exception as exc: print("model monitoring:",str(exc),flush=True)
+            finally: db.close()
+            next_monitoring=now+monitoring_interval
         try:
             if not run_once(): time.sleep(2)
         except Exception as exc:
