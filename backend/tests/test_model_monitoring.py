@@ -61,16 +61,17 @@ class ModelMonitoringTests(unittest.TestCase):
         self.db.commit()
 
     def test_drift_warning_queues_retraining_without_auto_promotion(self):
-        self._add_matches(25, 0.05, 0.05, 0.90)
+        self._add_matches(40, 0.05, 0.05, 0.90)
         result = refresh_model_monitoring(self.db, "football", 90, 20)
         item = result["items"][0]
-        self.assertEqual(item["sample_count"], 25)
+        self.assertEqual(item["sample_count"], 40)
         self.assertEqual(item["status"], "warning")
         self.assertIn("rolling_log_loss_exceeds_holdout_baseline", item["warning_reasons"])
         self.assertEqual(self.model.status, "champion")
         self.assertEqual(self.db.query(BackgroundJob).filter_by(job_type="model_training", status="queued").count(), 1)
         second = refresh_model_monitoring(self.db, "football", 90, 20)
         self.assertEqual(second["items"][0]["status"], "warning")
+        self.assertEqual(second["items"][0]["sample_count"], 40)
         self.assertEqual(self.db.query(BackgroundJob).filter_by(job_type="model_training", status="queued").count(), 1)
         history = latest_model_monitoring(self.db, self.model.id)
         self.assertEqual(len(history), 2)
