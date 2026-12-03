@@ -246,8 +246,7 @@ Inference uses the earlier of current prediction time and scheduled kickoff as i
 
 Human verification is currently a local research-workspace workflow, not production role-based approval. Do not expose the review endpoints publicly until authentication, authorization and reviewer audit controls are complete. Evidence features remain experimental and require source coverage, feature ablation and calibration validation.
 
-## Fixture synchronization coverage window
 
-The Sportmonks worker synchronizes a rolling date window rather than only looking forward. By default it rechecks the previous 7 days (to recover recently completed or corrected fixtures) and fetches the next 89 days of fixtures. Configure `SPORTMONKS_FIXTURE_LOOKBACK_DAYS` from 0 to 30 and `SPORTMONKS_FIXTURE_HORIZON_DAYS` from 1 to 365. Invalid values fail the sync visibly instead of silently reverting to a different range.
+## Fixture state reconciliation
 
-Completed fixtures discovered in the lookback window are marked completed by the fixture sync and are subsequently eligible for the separate completed-scorecard ingestion cycle. The scorecard worker remains idempotent and only imports scorecards that are not already present. This rolling window is a recovery mechanism, not a substitute for a full historical archive: use the permitted Cricsheet/StatsBomb historical loaders and provider-specific historical endpoints for deeper coverage. Provider competition entitlements and date-range limits still apply.
+A provider sync may re-send delayed fixture snapshots. The normalized fixture ingestion protects terminal `completed` and `cancelled` matches from regressing to `scheduled` or `live`; terminal-to-terminal corrections (for example, a cancelled fixture later confirmed completed) remain possible. The sync response and provider-sync audit detail report how many regressions were prevented. A provider that legitimately reopens a terminal fixture should use a new stable fixture identity or a separately reviewed correction workflow rather than relying on a stale status payload.
