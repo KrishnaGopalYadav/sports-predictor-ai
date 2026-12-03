@@ -156,8 +156,12 @@ def _evidence_features(db: Session, target: Match, as_of: datetime, home: Team, 
             if player is None and candidate:
                 player = db.query(Player).filter(Player.name.ilike(str(candidate))).first()
             team_id = value.get("team_id") or (player.team_id if player else None)
+            try:
+                team_id = int(team_id) if team_id is not None else None
+            except (TypeError, ValueError):
+                team_id = None
             if team_id in (home.id, away.id):
-                return int(team_id)
+                return team_id
         return None
 
     for record in records:
