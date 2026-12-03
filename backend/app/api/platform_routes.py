@@ -9,6 +9,8 @@ from app.models import Match, MatchStatus, Sport, Team, Competition, Prediction,
 from app.sports.models import CricketInnings, CricketBattingPerformance, CricketBowlingPerformance, FootballMatchStat, FootballPlayerMatchStat
 from app.sports.platform_models import ProviderSync, LiveEvent, LiveMatchState, LivePredictionSnapshot, LivePredictionEvaluation, ResearchDocument, ResearchChunk, BackgroundJob, UserNotification
 from app.ml.live_evaluation import evaluate_live_predictions
+from app.api.auth_routes import require_admin
+from app.user_models import User
 
 router = APIRouter(prefix="/api/v1", tags=["fixtures", "live", "research", "jobs", "notifications"])
 
@@ -637,22 +639,6 @@ def list_jobs(limit:int=50,db:Session=Depends(get_db)):
     if not 1<=limit<=200: raise HTTPException(422,detail="limit must be 1..200")
     rows=db.query(BackgroundJob).order_by(BackgroundJob.created_at.desc()).limit(limit).all()
     return [{"id":r.id,"job_type":r.job_type,"status":r.status,"attempts":r.attempts,"available_at":r.available_at,"last_error":r.last_error} for r in rows]
-
-@router.get("/notifications")
-def list_notifications(unread_only:bool=False,limit:int=50,db:Session=Depends(get_db)):
-    q=db.query(UserNotification)
-    if unread_only: q=q.filter(UserNotification.read_at.is_(None))
-    return [{"id":r.id,"match_id":r.match_id,"type":r.notification_type,"title":r.title,"body":r.body,
-        "payload":json.loads(r.payload),"read_at":r.read_at,"created_at":r.created_at}
-        for r in q.order_by(UserNotification.created_at.desc()).limit(max(1,min(limit,200))).all()]
-
-@router.post("/notifications/{notification_id}/read")
-def mark_notification_read(notification_id:int,db:Session=Depends(get_db)):
-    row=db.get(UserNotification,notification_id)
-    if row is None: raise HTTPException(404,detail="notification not found")
-    row.read_at=datetime.now(timezone.utc); db.commit()
-    return {"id":row.id,"read":True}
-
 
 @router.get("/providers/status")
 def provider_status(db: Session = Depends(get_db)):
