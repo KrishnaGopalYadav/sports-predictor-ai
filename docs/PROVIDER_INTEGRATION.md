@@ -207,3 +207,21 @@ Only structured, verified evidence types are mapped to numeric features; free te
 Inference uses the current prediction timestamp (capped at kickoff) as its feature cutoff; historical training uses kickoff as its simulated cutoff. Existing `team-form-v1` and `team-form-v2` champions retain their original 12- and 25-feature vectors. New `team-form-v3` candidates use 42 features. This is a versioned upgrade; existing champions are not silently reinterpreted.
 
 Structured evidence still requires an authorized human review process and trusted source integration. The document endpoint ingests supplied text and evidence; it does not crawl the web or independently verify a source. Evidence-derived features are experimental and require chronological backtesting before they can be trusted for production decisions.
+
+
+## Rolling model monitoring, drift and rollback
+
+Promoted champions are evaluated on later completed matches, using only predictions created before each match kickoff. The default rolling window is 90 days and the minimum sample size is 20. The monitor records log loss, multiclass Brier score, accuracy and expected calibration error (ECE), alongside the model's untouched holdout baseline.
+
+- `healthy`: enough later results and no configured drift threshold exceeded.
+- `warning`: rolling log loss or Brier score exceeds the holdout baseline by the configured relative/absolute tolerance, or ECE exceeds 0.15.
+- `insufficient_data`: fewer than 20 eligible post-promotion predictions; this is not reported as healthy.
+
+A warning with at least 35 eligible matches queues a candidate retraining job if no candidate or training job already exists. It never promotes a candidate automatically. Promotion remains explicit and requires the identical calibration and holdout fixture sets plus improvement in both holdout metrics.
+
+Monitoring endpoints:
+- `POST /api/v1/models/monitoring/refresh` to run a monitoring pass on demand.
+- `GET /api/v1/models/{model_id}/monitoring` to inspect rolling history.
+- `POST /api/v1/models/{model_id}/rollback` to manually restore a previously promoted model.
+
+The worker refreshes monitoring on `MODEL_MONITORING_REFRESH_SECONDS` (default 86400). New promotions retain the previous champion as `previous_champion`; rollback switches the active champion pointer without deleting either version. This is a manual safety mechanism, not an automatic circuit breaker. It requires sufficient later results and human review before taking action.
