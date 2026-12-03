@@ -168,8 +168,8 @@ def _evidence_features(db: Session, target: Match, as_of: datetime, home: Team, 
             "evidence_id": record["id"], "evidence_type": evidence_type,
             "subject_type": record["subject_type"], "subject_key": record.get("subject_key"),
             "source_name": record["source_name"], "source_url": record.get("source_url"),
-            "confidence": confidence, "observed_at": record["observed_at"],
-            "verified_at": record.get("verified_at"), "value": value,
+            "confidence": confidence, "observed_at": record["observed_at"].isoformat() if record.get("observed_at") else None,
+            "verified_at": record["verified_at"].isoformat() if record.get("verified_at") else None, "value": value,
         })
         if confidence < 0.6:
             continue
