@@ -279,37 +279,28 @@ def _score_for_team(scores: list[dict[str, Any]], team_id: Any) -> int | None:
 
 
 def _football_state(fixture: dict[str, Any]) -> dict[str, Any]:
-    participants = _items(fixture.get("participants"))
-    home_id = away_id = None
-    for participant in participants:
-        side = str((participant.get("meta") or {}).get("location", "")).lower()
-        if side == "home":
-            home_id = participant.get("id")
-        elif side == "away":
-            away_id = participant.get("id")
     scores = _items(fixture.get("scores"))
-    home_score = _score_for_team(scores, home_id) if home_id is not None else None
-    away_score = _score_for_team(scores, away_id) if away_id is not None else None
+    current: dict[str, int] = {}
+    for row in scores:
+        if str(row.get("description", "")).upper() != "CURRENT":
+            continue
+        score = row.get("score")
+        if not isinstance(score, dict):
+            continue
+        side = str(score.get("participant", "")).lower()
+        goals = _number(score.get("goals"))
+        if side in {"home", "away"} and goals is not None:
+            current[side] = int(goals)
+    state: dict[str, Any] = {}
+    if "home" in current and "away" in current:
+        state.update(home_score=current["home"], away_score=current["away"])
     periods = _items(fixture.get("periods"))
     minute = _number(fixture.get("minute"))
     if minute is None and periods:
         minute = max((_number(p.get("minutes")) or 0 for p in periods), default=0)
-    state: dict[str, Any] = {}
-    if home_score is not None and away_score is not None:
-        state.update(home_score=home_score, away_score=away_score)
     if minute is not None:
         state["minute"] = minute
     return state
-
-
-def _event_time(item: dict[str, Any], fallback: str | None = None) -> str:
-    value = item.get("updated_at") or item.get("created_at") or item.get("occurred_at") or fallback
-    if value:
-        try:
-            return _iso_utc(value)
-        except (TypeError, ValueError):
-            pass
-    return datetime.now(timezone.utc).isoformat()
 
 
 def normalize_football_live_fixture(fixture: dict[str, Any]) -> dict[str, Any]:
@@ -348,7 +339,7 @@ def normalize_football_live_fixture(fixture: dict[str, Any]) -> dict[str, Any]:
     }
     if state:
         events.append(snapshot)
-    return {"external_id": str(fixture_id), "status": _football_status(fixture),
+    return {"external_id": str(fixture_id), "status": ("completed" if _football_status(fixture) == "completed" else "cancelled" if _football_status(fixture) == "cancelled" else "live"),
             "events": events, "state": state}
 
 
@@ -429,7 +420,7 @@ def normalize_cricket_live_fixture(fixture: dict[str, Any]) -> dict[str, Any]:
     }
     if state:
         events.append(snapshot)
-    return {"external_id": str(fixture_id), "status": _cricket_status(fixture),
+    return {"external_id": str(fixture_id), "status": ("completed" if _cricket_status(fixture) == "completed" else "cancelled" if _cricket_status(fixture) == "cancelled" else "live"),
             "events": events, "state": state}
 
 
@@ -441,5 +432,7 @@ def fetch_cricket_livescores(client: SportmonksClient) -> list[dict[str, Any]]:
 
 def fetch_football_livescores(client: SportmonksClient) -> list[dict[str, Any]]:
     url = "https://api.sportmonks.com/v3/football/livescores/inplay"
-    fixtures = client.fetch_all(url, {"include": "participants;events;state;scores;periods"})
-    return [normalize_football_live_fixture(item) for item in fixtures]
+    payload = client.get_json(url + "?" + urllib.parse.urlencode({
+        "include": "participants;events;state;scores;periods"
+    }))
+    return [normalize_football_live_fixture(item) for item in _items(payload.get("data"))]
