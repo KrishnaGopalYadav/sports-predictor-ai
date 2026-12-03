@@ -5,7 +5,7 @@ from pydantic import BaseModel
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.models import Match
+from app.models import Match, Team, Competition
 from app.sports.platform_models import UserNotification
 from app.user_models import User, SavedMatch, NotificationPreference, NotificationRead
 from app.api.auth_routes import get_current_user, require_admin
@@ -22,6 +22,9 @@ def list_saved_matches(db: Session = Depends(get_db), user: User = Depends(get_c
     rows = db.query(SavedMatch, Match).join(Match, Match.id == SavedMatch.match_id).filter(
         SavedMatch.user_id == user.id).order_by(SavedMatch.created_at.desc()).all()
     return [{"id": saved.id, "match_id": match.id, "sport": match.sport.value,
+        "home_team": (db.get(Team, match.home_team_id).name if db.get(Team, match.home_team_id) else None),
+        "away_team": (db.get(Team, match.away_team_id).name if db.get(Team, match.away_team_id) else None),
+        "competition": (db.get(Competition, match.competition_id).name if match.competition_id and db.get(Competition, match.competition_id) else None),
         "scheduled_at": match.scheduled_at, "status": match.status.value,
         "result": match.result, "created_at": saved.created_at}
         for saved, match in rows]
