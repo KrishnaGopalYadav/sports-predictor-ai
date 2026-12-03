@@ -12,7 +12,7 @@ from app.sports.model_registry import ModelVersion
 from app.sports.monitoring_models import ModelMonitoringSnapshot
 from app.sports.platform_models import BackgroundJob
 from app.ml.model_monitoring import refresh_model_monitoring, latest_model_monitoring
-from app.api.model_routes import rollback_model, get_model_monitoring
+from app.api.model_routes import rollback_model, get_model_monitoring, promote_model
 
 
 class ModelMonitoringTests(unittest.TestCase):
@@ -75,6 +75,28 @@ class ModelMonitoringTests(unittest.TestCase):
         history = latest_model_monitoring(self.db, self.model.id)
         self.assertEqual(len(history), 2)
         self.assertEqual(history[0]["status"], "warning")
+
+    def test_healthy_rolling_performance_is_reported_as_healthy(self):
+        self._add_matches(25, 0.90, 0.05, 0.05)
+        result = refresh_model_monitoring(self.db, "football", 90, 20)
+        self.assertEqual(result["items"][0]["status"], "healthy")
+        self.assertLess(result["items"][0]["log_loss"], self.model.log_loss)
+
+    def test_promotion_keeps_previous_champion_available_for_rollback(self):
+        candidate = ModelVersion(
+            sport="football", model_name="Improved candidate", model_version="monitoring-candidate-v2",
+            feature_set_version="team-form-v1", classes_json=json.dumps(["home", "draw", "away"]),
+            test_match_ids_json="[]", means_json=json.dumps([0.0] * 12), scales_json=json.dumps([1.0] * 12),
+            coefficients_json=json.dumps([[0.0] * 12 for _ in range(3)]), intercepts_json=json.dumps([0.0] * 3),
+            temperature=1.0, train_count=80, test_count=20, log_loss=0.4, brier_score=0.5,
+            status="candidate", train_cutoff=datetime.now(timezone.utc)-timedelta(days=200),
+            test_start=datetime.now(timezone.utc)-timedelta(days=190), created_at=datetime.now(timezone.utc),
+        )
+        self.db.add(candidate); self.db.commit()
+        promoted = promote_model(candidate.id, self.db)
+        self.assertEqual(promoted["status"], "champion")
+        self.assertEqual(candidate.status, "champion")
+        self.assertEqual(self.model.status, "previous_champion")
 
     def test_insufficient_data_is_not_misreported_as_healthy(self):
         self._add_matches(5, 0.8, 0.1, 0.1)
