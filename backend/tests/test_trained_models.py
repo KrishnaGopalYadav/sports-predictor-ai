@@ -6,8 +6,9 @@ from app.database import Base
 from app.models import Match,MatchStatus,Sport,Team
 from app.sports import feature_models,model_registry  # noqa
 from app.sports.model_registry import ModelVersion
+from app.sports.feature_models import FeatureSnapshot
 import json
-from app.ml.trained_models import train_candidate, predict_with_champion
+from app.ml.trained_models import train_candidate, predict_with_champion, _vector
 
 class TrainedModelTests(unittest.TestCase):
     def setUp(self):
@@ -26,6 +27,9 @@ class TrainedModelTests(unittest.TestCase):
         self.db.commit()
         result=train_candidate(self.db,"football")
         model=self.db.query(ModelVersion).filter_by(id=result["model_id"]).one()
+        self.assertEqual(model.feature_set_version,"team-form-v2")
+        sample_snapshot=self.db.query(FeatureSnapshot).filter_by(match_id=100,feature_set_version=model.feature_set_version).one()
+        self.assertEqual(len(_vector(json.loads(sample_snapshot.features),"football",model.feature_set_version)),25)
         calibration_ids=json.loads(model.calibration_match_ids_json)
         test_ids=json.loads(model.test_match_ids_json)
         self.assertEqual(model.train_count+model.calibration_count+model.test_count,100)
@@ -55,6 +59,8 @@ class TrainedModelTests(unittest.TestCase):
             test_start=datetime(2025,1,2,tzinfo=timezone.utc),created_at=datetime(2025,1,3,tzinfo=timezone.utc))
         self.db.add(model); self.db.commit()
         prediction=predict_with_champion(self.db,target.id)
+        legacy_snapshot=self.db.query(FeatureSnapshot).filter_by(match_id=target.id,feature_set_version="team-form-v1").one()
+        self.assertEqual(len(_vector(json.loads(legacy_snapshot.features),"football","team-form-v1")),12)
         self.assertEqual(prediction["model_version"],"legacy-v1-test")
         self.assertAlmostEqual(sum(prediction["probabilities"].values()),1.0,places=6)
 
