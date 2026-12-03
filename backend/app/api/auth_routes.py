@@ -33,6 +33,8 @@ def _verify_password(password: str, encoded: str) -> bool:
     except (ValueError, TypeError):
         return False
 
+_DUMMY_PASSWORD_HASH = _hash_password("nonexistent-account-password-placeholder")
+
 def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
@@ -94,7 +96,9 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         raise HTTPException(422, detail="a valid email address is required")
     user = db.query(User).filter_by(email=email).first()
-    if user is None or not _verify_password(payload.password, user.password_hash):
+    password_hash = user.password_hash if user is not None else _DUMMY_PASSWORD_HASH
+    password_valid = _verify_password(payload.password, password_hash)
+    if user is None or not password_valid:
         raise HTTPException(401, detail="email or password is incorrect")
     if not user.is_active:
         raise HTTPException(403, detail="account is disabled")
