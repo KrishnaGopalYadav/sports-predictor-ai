@@ -20,6 +20,21 @@ class PlatformRouteTests(unittest.TestCase):
         first=sync_fixtures({"provider":"test","sport":"football","fixtures":[fixture]},None,self.db)
         second=sync_fixtures({"provider":"test","sport":"football","fixtures":[fixture]},None,self.db)
         self.assertEqual(first["created"],1); self.assertEqual(second["created"],0); self.assertEqual(second["updated"],1)
+    def test_stale_fixture_sync_cannot_reopen_completed_match(self):
+        kickoff=(datetime.now(timezone.utc)-timedelta(days=1)).isoformat()
+        completed={"external_id":"terminal-1","scheduled_at":kickoff,
+            "home_team":"Final Home","away_team":"Final Away","competition":"League",
+            "status":"completed","result":"home"}
+        first=sync_fixtures({"provider":"test","sport":"football","fixtures":[completed]},None,self.db)
+        self.assertEqual(first["created"],1)
+        stale=dict(completed,status="scheduled",result=None,
+            scheduled_at=(datetime.now(timezone.utc)+timedelta(days=3)).isoformat())
+        second=sync_fixtures({"provider":"test","sport":"football","fixtures":[stale]},None,self.db)
+        match=self.db.query(Match).filter_by(external_id="test:terminal-1").one()
+        self.assertEqual(match.status,MatchStatus.completed)
+        self.assertEqual(match.result,"home")
+        self.assertEqual(second["status_regressions_prevented"],1)
+
     def test_live_event_dedup_and_prediction(self):
         home,away=Team(sport=Sport.football,name="Home"),Team(sport=Sport.football,name="Away")
         self.db.add_all([home,away]); self.db.flush()
