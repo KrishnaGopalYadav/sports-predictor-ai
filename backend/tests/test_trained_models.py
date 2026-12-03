@@ -7,7 +7,7 @@ from app.models import Match,MatchStatus,Sport,Team
 from app.sports import feature_models,model_registry  # noqa
 from app.sports.model_registry import ModelVersion
 import json
-from app.ml.trained_models import train_candidate
+from app.ml.trained_models import train_candidate, predict_with_champion
 
 class TrainedModelTests(unittest.TestCase):
     def setUp(self):
@@ -38,6 +38,25 @@ class TrainedModelTests(unittest.TestCase):
         self.assertLessEqual(model.temperature,3.0)
         self.assertIsNotNone(model.calibration_log_loss)
         self.assertIsNotNone(model.calibration_brier)
+
+    def test_existing_team_form_v1_champion_remains_predictable(self):
+        home=Team(sport=Sport.football,name="Legacy Home")
+        away=Team(sport=Sport.football,name="Legacy Away")
+        self.db.add_all([home,away]); self.db.flush()
+        target=Match(sport=Sport.football,home_team_id=home.id,away_team_id=away.id,
+            scheduled_at=datetime(2027,1,1,tzinfo=timezone.utc),status=MatchStatus.scheduled)
+        self.db.add(target); self.db.flush()
+        model=ModelVersion(sport="football",model_name="Legacy model",model_version="legacy-v1-test",
+            feature_set_version="team-form-v1",classes_json=json.dumps(["home","draw","away"]),
+            test_match_ids_json="[]",means_json=json.dumps([0.0]*12),scales_json=json.dumps([1.0]*12),
+            coefficients_json=json.dumps([[0.0]*12 for _ in range(3)]),intercepts_json=json.dumps([0.0]*3),
+            temperature=1.0,train_count=20,test_count=20,log_loss=1.0,brier_score=0.6,
+            status="champion",train_cutoff=datetime(2025,1,1,tzinfo=timezone.utc),
+            test_start=datetime(2025,1,2,tzinfo=timezone.utc),created_at=datetime(2025,1,3,tzinfo=timezone.utc))
+        self.db.add(model); self.db.commit()
+        prediction=predict_with_champion(self.db,target.id)
+        self.assertEqual(prediction["model_version"],"legacy-v1-test")
+        self.assertAlmostEqual(sum(prediction["probabilities"].values()),1.0,places=6)
 
     def test_training_requires_sufficient_real_completed_matches(self):
         a,b=Team(sport=Sport.cricket,name="A"),Team(sport=Sport.cricket,name="B")
