@@ -1,21 +1,23 @@
 """Strictly time-aware match feature generation.
 
-Only completed matches with scheduled_at strictly before the target match's
-scheduled time may contribute to a snapshot. The target and future matches are
-never queried as feature evidence.
+Only completed matches and verified evidence available by the explicit feature
+as-of time may contribute to a snapshot. Inference uses prediction time; training
+uses the target match kickoff as its simulated information cutoff.
 """
 from __future__ import annotations
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from statistics import mean
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.models import Match, MatchStatus, Team
+from app.models import Match, MatchStatus, Team, Player
 from app.sports.models import CricketInnings, FootballMatchStat
 from app.sports.feature_models import FeatureSnapshot
+from app.sports.evidence import evidence_as_of
 
-FEATURE_SET_VERSION = "team-form-v2"
+FEATURE_SET_VERSION = "team-form-v3"
+PREVIOUS_FEATURE_SET_VERSION = "team-form-v2"
 LEGACY_FEATURE_SET_VERSION = "team-form-v1"
 
 
@@ -107,7 +109,7 @@ def _team_features(db: Session, team: Team, matches: list[Match], lookback: int,
         "losses": losses,
         "win_rate": round(wins / total, 6) if total else None,
         "recent_form": list(reversed(form)),
-        "days_since_last_match": max(0, (as_of - latest).days) if latest else None,
+        "days_since_last_match": max(0, (_utc(as_of) - _utc(latest)).days) if latest else None,
         "average_scored": round(mean(scored), 4) if scored else None,
         "average_conceded": round(mean(conceded), 4) if conceded else None,
         "venue_matches_used": venue_count,
@@ -118,10 +120,135 @@ def _team_features(db: Session, team: Team, matches: list[Match], lookback: int,
     }, source_ids)
 
 
-def build_match_features(db: Session, match_id: int, lookback: int = 5, feature_set_version: str = FEATURE_SET_VERSION) -> dict:
+
+def _utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
+def _evidence_features(db: Session, target: Match, as_of: datetime, home: Team, away: Team) -> dict:
+    records = evidence_as_of(db, target.id, as_of)
+    team_scores = {home.id: [], away.id: []}
+    lineup_confirmed = {home.id: 0.0, away.id: 0.0}
+    lineup_known = {home.id: 0.0, away.id: 0.0}
+    weather_known = 0.0
+    toss_known = 0.0
+    weather = {"rain_probability": None, "wind_kph": None,
+               "pitch_spin_friendly": 0.0, "pitch_seam_friendly": 0.0,
+               "toss_winner_home": 0.0, "toss_decision_bat": 0.0}
+    evidence_sources = []
+
+    def team_for(record: dict, value: dict) -> int | None:
+        key = record.get("subject_key")
+        explicit_team = value.get("team_id")
+        if str(explicit_team) in {str(home.id), str(away.id)}:
+            return int(explicit_team)
+        if record.get("subject_type") == "team":
+            candidate = value.get("team_id", key)
+            if str(candidate) in {str(home.id), str(away.id)}:
+                return int(candidate)
+            if str(candidate).casefold() == home.name.casefold(): return home.id
+            if str(candidate).casefold() == away.name.casefold(): return away.id
+        if record.get("subject_type") == "player":
+            candidate = value.get("player_id", key)
+            player = None
+            try: player = db.get(Player, int(candidate))
+            except (TypeError, ValueError): pass
+            if player is None and candidate:
+                player = db.query(Player).filter(Player.name.ilike(str(candidate))).first()
+            team_id = value.get("team_id") or (player.team_id if player else None)
+            if team_id in (home.id, away.id):
+                return int(team_id)
+        return None
+
+    for record in records:
+        value = record.get("value") if isinstance(record.get("value"), dict) else {}
+        evidence_type = str(record.get("evidence_type", "")).lower()
+        confidence = float(record.get("confidence") or 0.0)
+        evidence_sources.append({
+            "evidence_id": record["id"], "evidence_type": evidence_type,
+            "subject_type": record["subject_type"], "subject_key": record.get("subject_key"),
+            "source_name": record["source_name"], "source_url": record.get("source_url"),
+            "confidence": confidence, "observed_at": record["observed_at"].isoformat() if record.get("observed_at") else None,
+            "verified_at": record["verified_at"].isoformat() if record.get("verified_at") else None, "value": value,
+        })
+        if confidence < 0.6:
+            continue
+        team_id = team_for(record, value)
+        if evidence_type in {"player_availability", "injury_status", "availability"} and team_id in team_scores:
+            status = str(value.get("status") or value.get("availability") or value.get("injury_status") or "").lower()
+            unavailable = 1.0 if status in {"out", "unavailable", "injured", "injury", "suspended"} else (
+                0.5 if status in {"doubtful", "questionable", "limited"} else (
+                    1.0 if value.get("available") is False else 0.0 if value.get("available") is True else None))
+            if unavailable is not None:
+                team_scores[team_id].append((unavailable, confidence))
+        elif evidence_type in {"lineup_confirmation", "lineup_status"} and team_id in lineup_confirmed:
+            status = str(value.get("status") or value.get("lineup_status") or "").lower()
+            lineup_known[team_id] = 1.0
+            if value.get("confirmed") is True or status in {"confirmed", "starting", "in_lineup", "announced"}:
+                lineup_confirmed[team_id] = 1.0
+        elif evidence_type in {"weather", "weather_forecast"}:
+            weather_known = 1.0
+            rain = value.get("rain_probability", value.get("precipitation_probability"))
+            wind = value.get("wind_kph", value.get("wind_speed_kph"))
+            try:
+                rain_value = float(rain) if rain is not None else None
+                if rain_value is not None and rain_value > 1: rain_value /= 100.0
+                if rain_value is not None: weather["rain_probability"] = max(0.0, min(1.0, rain_value))
+            except (TypeError, ValueError): pass
+            try:
+                wind_value = float(wind) if wind is not None else None
+                if wind_value is not None: weather["wind_kph"] = max(0.0, min(150.0, wind_value))
+            except (TypeError, ValueError): pass
+        elif evidence_type == "pitch_condition":
+            weather_known = 1.0
+            condition = str(value.get("condition") or value.get("type") or "").lower()
+            weather["pitch_spin_friendly"] = 1.0 if any(word in condition for word in ("spin", "slow", "dry")) else 0.0
+            weather["pitch_seam_friendly"] = 1.0 if any(word in condition for word in ("seam", "fast", "green")) else 0.0
+        elif evidence_type == "toss_result":
+            toss_known = 1.0
+            winner = str(value.get("winner") or value.get("winner_team") or "").lower()
+            if winner in {"home", str(home.id), home.name.lower()}: weather["toss_winner_home"] = 1.0
+            elif winner in {"away", str(away.id), away.name.lower()}: weather["toss_winner_home"] = -1.0
+            decision = str(value.get("decision") or "").lower()
+            if decision in {"bat", "batting"}: weather["toss_decision_bat"] = 1.0
+            elif decision in {"field", "bowl", "bowling"}: weather["toss_decision_bat"] = -1.0
+
+    def absence(team_id: int) -> tuple[float, float]:
+        values = team_scores[team_id]
+        if not values: return 0.0, 0.0
+        weight = sum(conf for _, conf in values)
+        score = sum(value * conf for value, conf in values) / weight if weight else 0.0
+        return score, min(1.0, len(values) / 11.0)
+
+    home_absence, home_coverage = absence(home.id)
+    away_absence, away_coverage = absence(away.id)
+    return {
+        "home_absence_score": round(home_absence, 6),
+        "away_absence_score": round(away_absence, 6),
+        "home_availability_coverage": round(home_coverage, 6),
+        "away_availability_coverage": round(away_coverage, 6),
+        "home_lineup_confirmed": lineup_confirmed[home.id],
+        "away_lineup_confirmed": lineup_confirmed[away.id],
+        "home_lineup_known": lineup_known[home.id],
+        "away_lineup_known": lineup_known[away.id],
+        "weather_known": weather_known,
+        "toss_known": toss_known,
+        "rain_probability": weather["rain_probability"],
+        "wind_kph": weather["wind_kph"],
+        "pitch_spin_friendly": weather["pitch_spin_friendly"],
+        "pitch_seam_friendly": weather["pitch_seam_friendly"],
+        "toss_winner_home": weather["toss_winner_home"],
+        "toss_decision_bat": weather["toss_decision_bat"],
+        "evidence_count": len(evidence_sources),
+        "evidence_as_of": as_of.isoformat(),
+        "evidence_sources": evidence_sources,
+    }
+
+
+def build_match_features(db: Session, match_id: int, lookback: int = 5, feature_set_version: str = FEATURE_SET_VERSION, as_of: datetime | None = None) -> dict:
     if not 1 <= lookback <= 20:
         raise ValueError("lookback must be between 1 and 20")
-    if feature_set_version not in {FEATURE_SET_VERSION, LEGACY_FEATURE_SET_VERSION}:
+    if feature_set_version not in {FEATURE_SET_VERSION, PREVIOUS_FEATURE_SET_VERSION, LEGACY_FEATURE_SET_VERSION}:
         raise ValueError("unsupported feature_set_version")
     target = db.get(Match, match_id)
     if target is None:
@@ -130,21 +257,25 @@ def build_match_features(db: Session, match_id: int, lookback: int = 5, feature_
     away = db.get(Team, target.away_team_id)
     if home is None or away is None:
         raise ValueError("target match is missing a participating team")
+    target_time = _utc(target.scheduled_at)
+    cutoff = _utc(as_of) if as_of is not None else target_time
+    if cutoff > target_time:
+        raise ValueError("as_of cannot be later than the target match scheduled time")
 
-    # Critical leakage guard: strictly earlier scheduled matches only.
+    # Critical leakage guard: only completed matches known by the feature as-of time.
     prior_matches = db.scalars(select(Match).where(
         Match.sport == target.sport,
         Match.status == MatchStatus.completed,
-        Match.scheduled_at < target.scheduled_at,
+        Match.scheduled_at < cutoff,
         or_(
             Match.home_team_id.in_([home.id, away.id]),
             Match.away_team_id.in_([home.id, away.id]),
         ),
     ).order_by(Match.scheduled_at.desc())).all()
 
-    home_features, home_sources = _team_features(db, home, prior_matches, lookback, target.scheduled_at,
+    home_features, home_sources = _team_features(db, home, prior_matches, lookback, cutoff,
         target.venue_id, target.competition_id)
-    away_features, away_sources = _team_features(db, away, prior_matches, lookback, target.scheduled_at,
+    away_features, away_sources = _team_features(db, away, prior_matches, lookback, cutoff,
         target.venue_id, target.competition_id)
     source_ids = sorted(set(home_sources + away_sources))
     source_by_id = {m.id: m.scheduled_at for m in prior_matches}
@@ -152,23 +283,31 @@ def build_match_features(db: Session, match_id: int, lookback: int = 5, feature_
     features = {
         "feature_set_version": feature_set_version,
         "sport": target.sport.value,
-        "as_of": target.scheduled_at.isoformat(),
+        "as_of": cutoff.isoformat(),
         "home": home_features,
         "away": away_features,
         "source_match_ids": source_ids,
-        "leakage_policy": "completed_matches_only_and_scheduled_at_strictly_before_target",
+        "leakage_policy": "completed_matches_scheduled_strictly_before_feature_as_of",
     }
+    if feature_set_version == FEATURE_SET_VERSION:
+        evidence_features = _evidence_features(db, target, cutoff, home, away)
+        features["context"] = {key: value for key, value in evidence_features.items() if key not in {"evidence_sources", "evidence_as_of"}}
+        features["context_evidence"] = evidence_features["evidence_sources"]
+        features["evidence_as_of"] = evidence_features["evidence_as_of"]
 
     snapshot = db.scalar(select(FeatureSnapshot).where(
         FeatureSnapshot.match_id == target.id,
         FeatureSnapshot.feature_set_version == feature_set_version,
     ))
+    snapshot_features = dict(features)
+    snapshot_features.pop("as_of", None)
+    snapshot_features.pop("evidence_as_of", None)
     values = {
         "sport": target.sport.value,
-        "as_of": target.scheduled_at,
+        "as_of": cutoff,
         "source_cutoff_at": source_cutoff,
         "source_match_ids": json.dumps(source_ids),
-        "features": json.dumps(features, separators=(",", ":")),
+        "features": json.dumps(snapshot_features, separators=(",", ":")),
     }
     if snapshot is None:
         snapshot = FeatureSnapshot(match_id=target.id,

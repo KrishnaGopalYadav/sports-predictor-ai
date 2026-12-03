@@ -36,7 +36,7 @@ def serialize_evidence(row: MatchEvidence) -> dict:
         "source_external_id": row.source_external_id,
         "published_at": row.published_at, "observed_at": row.observed_at,
         "expires_at": row.expires_at, "confidence": row.confidence,
-        "status": row.status, "content_hash": row.content_hash,
+        "status": row.status, "verified_at": row.verified_at, "verified_by": row.verified_by, "content_hash": row.content_hash,
     }
 
 
@@ -82,7 +82,7 @@ def ingest_evidence(db: Session, payload: dict) -> dict:
         MatchEvidence.evidence_type == evidence_type,
         MatchEvidence.subject_type == subject_type,
         MatchEvidence.subject_key == subject_key,
-        MatchEvidence.status.in_(["pending", "verified"]),
+        MatchEvidence.status.in_(["pending", "verified", "conflicted"]),
     )).all()
     conflicts = []
     for candidate in candidates:
@@ -112,15 +112,58 @@ def verify_evidence(db: Session, evidence_id: int, verified_by: str = "local_res
     row = db.get(MatchEvidence, evidence_id)
     if row is None:
         raise LookupError("evidence not found")
-    if row.status == "conflicted":
-        raise ValueError("conflicted evidence cannot be verified")
+    if row.status != "pending":
+        raise ValueError("only pending evidence can be verified directly")
     if row.expires_at is not None and _aware_utc(row.expires_at) <= datetime.now(timezone.utc):
         row.status = "expired"
         db.flush()
         return serialize_evidence(row)
     row.status = "verified"
+    row.verified_at = datetime.now(timezone.utc)
+    row.verified_by = str(verified_by or "local_researcher")[:120]
     db.flush()
-    return {**serialize_evidence(row), "verified_by": verified_by}
+    return serialize_evidence(row)
+
+
+
+def evidence_review_queue(db: Session, status: str = "pending", limit: int = 100) -> list[dict]:
+    if status not in {"pending", "conflicted"}:
+        raise ValueError("review queue status must be pending or conflicted")
+    rows = db.scalars(select(MatchEvidence).where(MatchEvidence.status == status)
+        .order_by(MatchEvidence.created_at.asc(), MatchEvidence.id.asc())
+        .limit(max(1, min(int(limit), 500)))).all()
+    return [serialize_evidence(row) for row in rows]
+
+
+def resolve_conflicted_evidence(db: Session, evidence_id: int, decision: str,
+                                reviewed_by: str = "local_researcher") -> dict:
+    row = db.get(MatchEvidence, evidence_id)
+    if row is None:
+        raise LookupError("evidence not found")
+    if row.status != "conflicted":
+        raise ValueError("only conflicted evidence can be resolved")
+    if decision not in {"accept", "reject"}:
+        raise ValueError("decision must be accept or reject")
+    siblings = db.scalars(select(MatchEvidence).where(
+        MatchEvidence.match_id == row.match_id,
+        MatchEvidence.evidence_type == row.evidence_type,
+        MatchEvidence.subject_type == row.subject_type,
+        MatchEvidence.subject_key == row.subject_key,
+        MatchEvidence.status == "conflicted",
+    )).all()
+    now = datetime.now(timezone.utc)
+    if decision == "accept":
+        for sibling in siblings:
+            if sibling.id != row.id:
+                sibling.status = "rejected"
+        row.status = "verified"
+        row.verified_at = now
+        row.verified_by = str(reviewed_by or "local_researcher")[:120]
+    else:
+        for sibling in siblings:
+            sibling.status = "rejected"
+    db.flush()
+    return serialize_evidence(row)
 
 
 def evidence_as_of(db: Session, match_id: int, as_of: datetime) -> list[dict]:
@@ -130,6 +173,7 @@ def evidence_as_of(db: Session, match_id: int, as_of: datetime) -> list[dict]:
     rows = db.scalars(select(MatchEvidence).where(
         MatchEvidence.match_id == match_id,
         MatchEvidence.status == "verified",
+        MatchEvidence.verified_at <= as_of,
         MatchEvidence.observed_at <= as_of,
         or_(MatchEvidence.published_at.is_(None), MatchEvidence.published_at <= as_of),
         or_(MatchEvidence.expires_at.is_(None), MatchEvidence.expires_at > as_of),

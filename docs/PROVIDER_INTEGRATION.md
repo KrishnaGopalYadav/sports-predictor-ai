@@ -180,3 +180,30 @@ The player forecast endpoint now estimates rates per opportunity rather than ave
 Recent appearances receive exponential decay weights (five-appearance half-life). Player-specific rates are shrunk toward the prior completed-match peer rate in the target competition when available, using a fixed prior exposure (120 balls for cricket or 900 minutes for football). Expected exposure defaults to the player's recency-weighted historical exposure and can be supplied for the target match. The response reports the player rate, peer prior, effective sample size, exposure and exact source match IDs.
 
 For target fixtures, both the player history and peer prior use only completed matches scheduled strictly before the target. The endpoint still uses Poisson tails for threshold probabilities; these remain experimental and are not calibrated. The fixed shrinkage exposure and decay half-life are transparent heuristics, not fitted hyperparameters. The prior model version remains stored on existing prediction rows; new forecasts use `historical-player-shrinkage-v2`.
+
+
+## Structured RAG evidence and context-aware model v3
+
+Research documents may optionally include a `structured_evidence` array. Each item carries an evidence type, subject type/key, structured value, confidence and optional expiry. The document's match, source name, URL and publication time are attached automatically. The evidence is stored as **pending**; it is not treated as a fact until a reviewer verifies it.
+
+Review workflow:
+- `POST /api/v1/matches/{match_id}/evidence` to submit evidence directly.
+- `GET /api/v1/evidence/review-queue?status=pending` or `status=conflicted` to review submissions.
+- `POST /api/v1/evidence/{evidence_id}/verify?verified_by=...` to verify an unconflicted pending item.
+- `POST /api/v1/evidence/{evidence_id}/resolve?decision=accept&reviewed_by=...` to accept one conflicting value and reject its siblings; use `decision=reject` to reject the conflict group.
+- `GET /api/v1/matches/{match_id}/evidence?as_of=...` to retrieve verified evidence known at a specific time.
+
+The evidence ledger records source observation time, reviewer verification time and the supplied reviewer identity. A backtest or prediction feature snapshot can use evidence only when it was published, observed, verified and not expired by that snapshot's as-of time. The reviewer identity is currently an audit field supplied to the API; role-based authorization for evidence review remains a pre-release security requirement. This prevents a report ingested or verified after a historical match from leaking backward into that match's training features. Conflicting claims are quarantined until a reviewer resolves them.
+
+New candidates use `team-form-v3`, retaining v2 venue/competition/momentum features and adding confidence-weighted structured context:
+- Home/away player-absence scores and evidence coverage.
+- Home/away lineup confirmation and lineup-known flags.
+- Rain probability, wind speed, pitch spin/seam indicators.
+- Toss winner and bat/field decision.
+- Evidence IDs, sources, URLs, confidence and timestamps retained in the feature snapshot for explanation.
+
+Only structured, verified evidence types are mapped to numeric features; free text is not silently interpreted as a fact. The current mapping recognizes `player_availability`, `injury_status`, `availability`, `lineup_confirmation`, `lineup_status`, `weather`, `weather_forecast`, `pitch_condition` and `toss_result`. Values with confidence below 0.60 remain visible as retrieved evidence but do not influence numeric features. Team IDs should be supplied for player evidence when the player's current team affiliation may be stale.
+
+Inference uses the current prediction timestamp (capped at kickoff) as its feature cutoff; historical training uses kickoff as its simulated cutoff. Existing `team-form-v1` and `team-form-v2` champions retain their original 12- and 25-feature vectors. New `team-form-v3` candidates use 42 features. This is a versioned upgrade; existing champions are not silently reinterpreted.
+
+Structured evidence still requires an authorized human review process and trusted source integration. The document endpoint ingests supplied text and evidence; it does not crawl the web or independently verify a source. Evidence-derived features are experimental and require chronological backtesting before they can be trusted for production decisions.

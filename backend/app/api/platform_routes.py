@@ -4,6 +4,7 @@ from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy.orm import Session
 from app.database import get_db
+from app.sports.evidence import ingest_evidence, verify_evidence, evidence_as_of, evidence_review_queue, resolve_conflicted_evidence
 from app.models import Match, MatchStatus, Sport, Team, Competition, Prediction, Player
 from app.sports.models import CricketInnings, CricketBattingPerformance, CricketBowlingPerformance, FootballMatchStat, FootballPlayerMatchStat
 from app.sports.platform_models import ProviderSync, LiveEvent, LiveMatchState, LivePredictionSnapshot, ResearchDocument, ResearchChunk, BackgroundJob, UserNotification
@@ -285,6 +286,74 @@ def _embed(text):
 
 def _tokens(text): return re.findall(r"[a-z0-9]{2,}",text.lower())
 
+
+@router.post("/matches/{match_id}/evidence")
+def create_match_evidence(match_id: int, payload: dict, db: Session = Depends(get_db)):
+    data = dict(payload)
+    data["match_id"] = match_id
+    try:
+        result = ingest_evidence(db, data)
+        db.commit()
+        return result
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(404, detail=str(exc))
+    except (KeyError, TypeError, ValueError) as exc:
+        db.rollback()
+        raise HTTPException(422, detail=str(exc))
+
+
+@router.post("/evidence/{evidence_id}/verify")
+def verify_match_evidence(evidence_id: int, verified_by: str = "local_researcher",
+                          db: Session = Depends(get_db)):
+    try:
+        result = verify_evidence(db, evidence_id, verified_by)
+        db.commit()
+        return result
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(404, detail=str(exc))
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(409, detail=str(exc))
+
+
+
+@router.get("/evidence/review-queue")
+def get_evidence_review_queue(status: str = "pending", limit: int = 100, db: Session = Depends(get_db)):
+    try:
+        return {"status": status, "items": evidence_review_queue(db, status, limit)}
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc))
+
+
+@router.post("/evidence/{evidence_id}/resolve")
+def resolve_match_evidence(evidence_id: int, decision: str, reviewed_by: str = "local_researcher",
+                           db: Session = Depends(get_db)):
+    try:
+        result = resolve_conflicted_evidence(db, evidence_id, decision, reviewed_by)
+        db.commit()
+        return result
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(404, detail=str(exc))
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(409, detail=str(exc))
+
+
+@router.get("/matches/{match_id}/evidence")
+def list_match_evidence(match_id: int, as_of: str | None = None, db: Session = Depends(get_db)):
+    if db.get(Match, match_id) is None:
+        raise HTTPException(404, detail="match not found")
+    cutoff = _dt(as_of, "as_of", False) or datetime.now(timezone.utc)
+    try:
+        rows = evidence_as_of(db, match_id, cutoff)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc))
+    return {"match_id": match_id, "as_of": cutoff, "evidence": rows}
+
+
 @router.post("/research/documents")
 def add_research_document(payload:dict,db:Session=Depends(get_db)):
     sport,title,source,content=payload.get("sport"),str(payload.get("title","")).strip(),str(payload.get("source_name","")).strip(),str(payload.get("content","")).strip()
@@ -292,20 +361,42 @@ def add_research_document(payload:dict,db:Session=Depends(get_db)):
         raise HTTPException(422,detail="sport, title, source_name and content (>=40 chars) required")
     published=_dt(payload.get("published_at"),"published_at",False); match_id=payload.get("match_id")
     if match_id is not None and db.get(Match,int(match_id)) is None: raise HTTPException(404,detail="match not found")
-    digest=hashlib.sha256((sport+"|"+source+"|"+(payload.get("source_url") or "")+"|"+content).encode()).hexdigest()
+    metadata=payload.get("metadata") if isinstance(payload.get("metadata"),dict) else {}
+    structured=payload.get("structured_evidence") or metadata.get("structured_evidence") or []
+    if not isinstance(structured,list): raise HTTPException(422,detail="structured_evidence must be an array")
+    if structured and match_id is None: raise HTTPException(422,detail="structured_evidence requires match_id")
+    if any(not isinstance(item,dict) or not isinstance(item.get("value"),dict) for item in structured):
+        raise HTTPException(422,detail="each structured evidence item must be an object with an object value")
+    evidence_digest=json.dumps(structured,sort_keys=True,separators=(",",":"),default=str)
+    digest=hashlib.sha256((sport+"|"+source+"|"+(payload.get("source_url") or "")+"|"+content+"|"+evidence_digest).encode()).hexdigest()
     existing=db.query(ResearchDocument).filter_by(content_hash=digest).first()
-    if existing: return {"document_id":existing.id,"duplicate":True,"chunks":0}
+    if existing: return {"document_id":existing.id,"duplicate":True,"chunks":0,"structured_evidence_created":0}
     now=datetime.now(timezone.utc)
     doc=ResearchDocument(sport=sport,match_id=match_id,title=title,source_name=source,source_url=payload.get("source_url"),
-        published_at=published,fetched_at=now,content_hash=digest,metadata_json=json.dumps(payload.get("metadata",{})))
+        published_at=published,fetched_at=now,content_hash=digest,metadata_json=json.dumps(metadata))
     db.add(doc); db.flush(); parts=_chunks(content); embedded=0
     for i,part in enumerate(parts):
         vector=_embed(part); embedded+=int(vector is not None)
         db.add(ResearchChunk(document_id=doc.id,chunk_index=i,content=part,embedding_json=json.dumps(vector) if vector else None,created_at=now))
+    evidence_records=[]
+    if structured:
+        for index,item in enumerate(structured):
+            if not isinstance(item,dict): raise HTTPException(422,detail="each structured evidence item must be an object")
+            evidence_payload={
+                "match_id":int(match_id),"evidence_type":item.get("evidence_type"),
+                "subject_type":item.get("subject_type","match"),"subject_key":item.get("subject_key"),
+                "value":item.get("value"),"source_name":source,"source_url":payload.get("source_url"),
+                "source_external_id":item.get("source_external_id") or f"research-document:{doc.id}:evidence:{index}",
+                "published_at":payload.get("published_at"),"observed_at":now.isoformat(),
+                "expires_at":item.get("expires_at"),"confidence":item.get("confidence",0.5),
+            }
+            try: evidence_records.append(ingest_evidence(db,evidence_payload))
+            except (KeyError,TypeError,ValueError,LookupError) as exc: raise HTTPException(422,detail=f"invalid structured_evidence item {index}: {exc}")
     db.commit()
     return {"document_id":doc.id,"chunks":len(parts),"embedded_chunks":embedded,
+        "structured_evidence_created":len(evidence_records),"structured_evidence":evidence_records,
         "retrieval_mode":"vector" if embedded==len(parts) and parts else "lexical_fallback",
-        "note":"Local Ollama embeddings are optional. This endpoint ingests supplied text; it is not a web crawler."}
+        "note":"Local Ollama embeddings are optional. This endpoint ingests supplied text; it is not a web crawler. Structured evidence remains pending until independently verified."}
 
 @router.post("/research/search")
 def search_research(payload:dict,db:Session=Depends(get_db)):

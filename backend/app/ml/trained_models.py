@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from app.models import Match, MatchStatus, Team
 from app.sports.feature_models import FeatureSnapshot
 from app.sports.model_registry import ModelVersion
-from app.ml.feature_engineering import build_match_features, FEATURE_SET_VERSION, LEGACY_FEATURE_SET_VERSION
+from app.ml.feature_engineering import build_match_features, FEATURE_SET_VERSION, PREVIOUS_FEATURE_SET_VERSION, LEGACY_FEATURE_SET_VERSION
 
 def _vector(features,sport,feature_set_version=FEATURE_SET_VERSION):
     h,a=features["home"],features["away"]; scale=200.0 if sport=="cricket" else 3.0
@@ -21,7 +21,22 @@ def _vector(features,sport,feature_set_version=FEATURE_SET_VERSION):
     hmom,amom=n(h.get("recent_form_momentum")),n(a.get("recent_form_momentum"))
     hvc,avc=min(1,n(h.get("venue_matches_used"))/5),min(1,n(a.get("venue_matches_used"))/5)
     hcc,acc=min(1,n(h.get("competition_matches_used"))/5),min(1,n(a.get("competition_matches_used"))/5)
-    return base+[hv,av,hv-av,cv,ca,cv-ca,hmom,amom,hmom-amom,hvc,avc,hcc,acc]
+    contextual=base+[hv,av,hv-av,cv,ca,cv-ca,hmom,amom,hmom-amom,hvc,avc,hcc,acc]
+    if feature_set_version==PREVIOUS_FEATURE_SET_VERSION:
+        return contextual
+    context=features.get("context") or {}
+    ncontext=lambda key: n(context.get(key))
+    return contextual+[
+        ncontext("home_absence_score"),ncontext("away_absence_score"),
+        ncontext("home_absence_score")-ncontext("away_absence_score"),
+        ncontext("home_availability_coverage"),ncontext("away_availability_coverage"),
+        ncontext("home_lineup_confirmed"),ncontext("away_lineup_confirmed"),
+        ncontext("rain_probability"),ncontext("wind_kph")/150.0,
+        ncontext("pitch_spin_friendly"),ncontext("pitch_seam_friendly"),
+        ncontext("toss_winner_home"),ncontext("toss_decision_bat"),
+        ncontext("home_lineup_known"),ncontext("away_lineup_known"),
+        ncontext("weather_known"),ncontext("toss_known"),
+    ]
 
 def _label(result,sport,home_name=None,away_name=None):
     result=(result or "").strip().lower()
@@ -125,7 +140,10 @@ def predict_with_champion(db,match_id):
     if match is None: raise LookupError("match not found")
     model=db.query(ModelVersion).filter_by(sport=match.sport.value,status="champion").order_by(ModelVersion.created_at.desc()).first()
     if model is None: raise LookupError("no promoted trained model for this sport")
-    build_match_features(db,match_id,feature_set_version=model.feature_set_version)
+    target_match=db.get(Match,match_id)
+    target_time=target_match.scheduled_at.replace(tzinfo=timezone.utc) if target_match.scheduled_at.tzinfo is None else target_match.scheduled_at.astimezone(timezone.utc)
+    prediction_as_of=min(datetime.now(timezone.utc),target_time)
+    build_match_features(db,match_id,feature_set_version=model.feature_set_version,as_of=prediction_as_of)
     snap=db.query(FeatureSnapshot).filter_by(match_id=match_id,feature_set_version=model.feature_set_version).first()
     if snap is None: raise LookupError("feature snapshot unavailable")
     p=_predict(_vector(json.loads(snap.features),match.sport.value,model.feature_set_version),json.loads(model.means_json),
