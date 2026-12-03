@@ -1,5 +1,7 @@
 import unittest
 from datetime import datetime, timezone, timedelta
+from http.cookies import SimpleCookie
+from fastapi import Response
 from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
@@ -7,13 +9,13 @@ from sqlalchemy.orm import Session
 from app.database import Base
 from app.models import Match, MatchStatus, Sport, Team
 from app.sports import platform_models  # noqa: F401
-from app.user_models import User, UserSession, SavedMatch, NotificationRead
+from app.user_models import User, UserSession, SavedMatch, NotificationRead, LoginAttempt, SecurityAuditEvent
 from app.sports.platform_models import UserNotification
 from app.api.auth_routes import (RegisterRequest, LoginRequest, register, login, me,
-    logout, get_current_user, _verify_password, require_admin)
+    logout, get_current_user, _verify_password, require_admin, COOKIE_NAME)
 from app.api.user_routes import (save_match, unsave_match, list_saved_matches,
     list_notifications, mark_notification_read, update_notification_preferences,
-    get_notification_preferences, PreferenceUpdate)
+    get_notification_preferences, PreferenceUpdate, export_account_data, delete_account, AccountDeleteRequest)
 
 
 class UserAccountTests(unittest.TestCase):
@@ -36,22 +38,56 @@ class UserAccountTests(unittest.TestCase):
         self.engine.dispose()
 
     def create_user(self, email):
-        result = register(RegisterRequest(email=email, password="correct horse battery staple"), self.db)
-        return self.db.get(User, result["user"]["id"]), result["access_token"]
+        response = Response()
+        result = register(RegisterRequest(email=email, password="correct horse battery staple"),
+            self.db, response=response, request=None)
+        cookie = SimpleCookie()
+        cookie.load(response.headers["set-cookie"])
+        return self.db.get(User, result["user"]["id"]), cookie[COOKIE_NAME].value
 
     def test_register_hashes_password_and_login_creates_revocable_session(self):
         user_data, token = self.create_user("first@example.com")
         user = user_data
         self.assertNotEqual(user.password_hash, "correct horse battery staple")
         self.assertTrue(_verify_password("correct horse battery staple", user.password_hash))
-        self.assertEqual(me(get_current_user("Bearer " + token, self.db))["email"], "first@example.com")
-        login_result = login(LoginRequest(email="first@example.com", password="correct horse battery staple"), self.db)
+        self.assertEqual(me(get_current_user("Bearer " + token, self.db, session_cookie=None, request=None))["email"], "first@example.com")
+        login_response = Response()
+        login_result = login(LoginRequest(email="first@example.com", password="correct horse battery staple"),
+            self.db, response=login_response, request=None)
         self.assertEqual(login_result["user"]["id"], user.id)
+        self.assertIn("httponly", login_response.headers["set-cookie"].lower())
         self.assertEqual(self.db.query(UserSession).filter_by(user_id=user.id).count(), 2)
         logout("Bearer " + token, self.db, user)
         with self.assertRaises(HTTPException) as ctx:
-            get_current_user("Bearer " + token, self.db)
+            get_current_user("Bearer " + token, self.db, session_cookie=None, request=None)
         self.assertEqual(ctx.exception.status_code, 401)
+
+    def test_login_throttles_repeated_failures_and_audits_events(self):
+        self.create_user("throttle@example.com")
+        for _ in range(8):
+            with self.assertRaises(HTTPException) as ctx:
+                login(LoginRequest(email="throttle@example.com", password="wrong-password"),
+                    self.db, response=Response(), request=None)
+            self.assertEqual(ctx.exception.status_code, 401)
+        with self.assertRaises(HTTPException) as ctx:
+            login(LoginRequest(email="throttle@example.com", password="correct horse battery staple"),
+                self.db, response=Response(), request=None)
+        self.assertEqual(ctx.exception.status_code, 429)
+        self.assertEqual(self.db.query(SecurityAuditEvent).filter_by(event_type="auth.login_failed").count(), 8)
+        self.assertEqual(self.db.query(LoginAttempt).filter_by(failures=8).count(), 1)
+
+    def test_account_export_and_deletion(self):
+        user, _ = self.create_user("privacy@example.com")
+        save_match(self.match.id, self.db, user)
+        exported = export_account_data(self.db, user)
+        self.assertEqual(exported["account"]["email"], user.email)
+        self.assertEqual(exported["saved_matches"][0]["match_id"], self.match.id)
+        response = Response()
+        deleted = delete_account(AccountDeleteRequest(password="correct horse battery staple"),
+            self.db, user, response=response)
+        self.assertTrue(deleted["deleted"])
+        self.assertIsNone(self.db.query(User).filter_by(email="privacy@example.com").first())
+        self.assertEqual(self.db.query(SavedMatch).filter_by(user_id=user.id).count(), 0)
 
     def test_duplicate_email_and_weak_password_are_rejected(self):
         self.create_user("duplicate@example.com")

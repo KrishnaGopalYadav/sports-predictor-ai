@@ -1,34 +1,42 @@
 "use client";
 import {useEffect,useState} from "react";
 const API=process.env.NEXT_PUBLIC_API_BASE_URL||"http://localhost:8000";
-const TOKEN_KEY="sports_predictor_session";
 const defaults={match_alerts:true,probability_alerts:true,lineup_alerts:true,completion_alerts:true,in_app_enabled:true,push_enabled:false};
 export default function Account(){
  const [mode,setMode]=useState("login"),[email,setEmail]=useState(""),[password,setPassword]=useState("");
  const [user,setUser]=useState(null),[prefs,setPrefs]=useState(defaults),[saved,setSaved]=useState([]),[busy,setBusy]=useState(false),[error,setError]=useState(""),[message,setMessage]=useState("");
- function token(){return typeof window==="undefined"?"":localStorage.getItem(TOKEN_KEY)||""}
  async function request(path,options={}){
-  const t=token();const response=await fetch(API+path,{...options,headers:{"Content-Type":"application/json",...(t?{Authorization:"Bearer "+t}:{}),...(options.headers||{})},cache:"no-store"});
+  const response=await fetch(API+path,{...options,credentials:"include",headers:{"Content-Type":"application/json",...(options.headers||{})},cache:"no-store"});
   const data=await response.json().catch(()=>({detail:"Request failed"}));if(!response.ok){const error=Error(data.detail||"Request failed");error.status=response.status;throw error}return data;
  }
  async function loadAccount(){
-  if(!token())return;
-  try{const [me,p,s]=await Promise.all([request("/api/v1/auth/me"),request("/api/v1/account/notification-preferences"),request("/api/v1/account/saved-matches")]);setUser(me);setPrefs(p);setSaved(s);return true}catch(e){if(e.status===401){localStorage.removeItem(TOKEN_KEY);setUser(null)}setError(e.message);return false}
+  try{const [me,p,s]=await Promise.all([request("/api/v1/auth/me"),request("/api/v1/account/notification-preferences"),request("/api/v1/account/saved-matches")]);setUser(me);setPrefs(p);setSaved(s);return true}catch(e){if(e.status===401){setUser(null);return false}setError(e.message);return false}
  }
  useEffect(()=>{loadAccount()},[]);
  async function submit(e){
   e.preventDefault();setBusy(true);setError("");setMessage("");
-  try{const result=await request("/api/v1/auth/"+(mode==="login"?"login":"register"),{method:"POST",body:JSON.stringify({email,password})});localStorage.setItem(TOKEN_KEY,result.access_token);setUser(result.user);setPassword("");const loaded=await loadAccount();if(!loaded)throw Error("Sign-in succeeded, but account details could not be loaded. Retry shortly.");setMessage(mode==="login"?"Signed in successfully.":"Account created successfully.")}catch(err){setError(err.message)}finally{setBusy(false)}
+  try{const result=await request("/api/v1/auth/"+(mode==="login"?"login":"register"),{method:"POST",body:JSON.stringify({email,password})});setUser(result.user);setPassword("");const loaded=await loadAccount();if(!loaded)throw Error("Sign-in succeeded, but account details could not be loaded. Retry shortly.");setMessage(mode==="login"?"Signed in successfully.":"Account created successfully.")}catch(err){setError(err.message)}finally{setBusy(false)}
  }
  async function savePreferences(){
   setBusy(true);setError("");setMessage("");
   try{const updated=await request("/api/v1/account/notification-preferences",{method:"PUT",body:JSON.stringify(prefs)});setPrefs(updated);setMessage("Notification preferences saved.")}catch(e){setError(e.message)}finally{setBusy(false)}
  }
  async function removeSaved(matchId){setBusy(true);try{await request("/api/v1/account/saved-matches/"+matchId,{method:"DELETE"});setSaved(rows=>rows.filter(item=>item.match_id!==matchId))}catch(e){setError(e.message)}finally{setBusy(false)}}
+ async function exportAccount(){
+  setBusy(true);setError("");
+  try{const data=await request("/api/v1/account/export");const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="sports-predictor-account-export.json";a.click();URL.revokeObjectURL(url)}catch(e){setError(e.message)}finally{setBusy(false)}
+ }
+ async function deleteAccount(){
+  if(!window.confirm("Permanently delete your account and personal workspace data? This cannot be undone."))return;
+  const confirmation=window.prompt("Enter your password to confirm account deletion.");
+  if(!confirmation)return;
+  setBusy(true);setError("");
+  try{await request("/api/v1/account",{method:"DELETE",body:JSON.stringify({password:confirmation})});setUser(null);setSaved([]);setPrefs(defaults);setMessage("Your account and personal workspace data were deleted.")}catch(e){setError(e.message)}finally{setBusy(false)}
+ }
  async function logout(){
   setBusy(true);
   try{await request("/api/v1/auth/logout")}catch(e){if(e.status!==401){setError("Could not revoke this session. Check your connection and retry sign out.");setBusy(false);return}}
-  localStorage.removeItem(TOKEN_KEY);setUser(null);setPrefs(defaults);setSaved([]);setBusy(false);setMessage("Signed out; the session is revoked or already expired.")
+  setUser(null);setPrefs(defaults);setSaved([]);setBusy(false);setMessage("Signed out; the session is revoked or already expired.")
  }
  return <main className="platform-page account-page">
   <p className="eyebrow">YOUR WORKSPACE</p><h1>Account & preferences</h1>
@@ -52,7 +60,7 @@ export default function Account(){
     <div className="preference-row disabled"><span><b>Mobile push delivery</b><small>Requires APNs/FCM configuration and device registration; not enabled yet.</small></span><input type="checkbox" checked={false} disabled readOnly/></div>
     <button className="primary" disabled={busy} onClick={savePreferences}>Save preferences</button>
    </section>
-   <section className="panel"><h3>Account security</h3><ul><li>Passwords are stored as PBKDF2-SHA256 hashes, never in plaintext.</li><li>Session tokens are random, stored only as SHA-256 hashes on the server and expire after 30 days.</li><li>Signing out revokes the current session. Use sign out on shared devices.</li></ul></section>
+   <section className="panel"><h3>Account security</h3><ul><li>Passwords are stored as PBKDF2-SHA256 hashes, never in plaintext.</li><li>Browser sessions use HttpOnly cookies; session tokens are not readable by page JavaScript.</li><li>Sign-in attempts are throttled and security events are audited.</li><li>Signing out revokes the current session. Use sign out on shared devices.</li></ul><button className="secondary" disabled={busy} onClick={exportAccount}>Export my data</button> <button className="secondary" disabled={busy} onClick={deleteAccount}>Delete account and personal data</button></section>
   </>}
  </main>
 }
