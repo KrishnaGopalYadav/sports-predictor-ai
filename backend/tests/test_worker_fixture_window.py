@@ -1,6 +1,6 @@
 import os
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from unittest.mock import patch
 
 from app.worker import poll_fixtures
@@ -28,7 +28,7 @@ class FixtureSyncWindowTests(unittest.TestCase):
             results = poll_fixtures(None)
 
         today = datetime.now(timezone.utc).date()
-        self.assertEqual(calls[0], ("cricket", (today.replace(day=today.day)).isoformat() if False else (today - __import__("datetime").timedelta(days=7)).isoformat(), (today + __import__("datetime").timedelta(days=89)).isoformat()))
+        self.assertEqual(calls[0], ("cricket", (today - timedelta(days=7)).isoformat(), (today + timedelta(days=89)).isoformat()))
         self.assertEqual(calls[1][0], "football")
         self.assertEqual(calls[1][1:3], calls[0][1:3])
         self.assertEqual(calls[1][3], [8, 9])
