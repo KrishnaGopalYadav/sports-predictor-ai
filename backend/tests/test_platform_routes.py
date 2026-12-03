@@ -78,6 +78,9 @@ class PlatformRouteTests(unittest.TestCase):
         self.assertEqual(snapshot.model_version,"inplay-prior-adjusted-heuristic-v2")
         features=json.loads(snapshot.feature_snapshot)
         self.assertEqual(features["pre_match_prior"]["prediction_id"],prior.id)
+        live=get_live_match(match.id,self.db)
+        self.assertTrue(live["prediction"]["pre_match_prior_used"])
+        self.assertEqual(live["prediction"]["pre_match_prediction_id"],prior.id)
 
     def test_provider_status_reports_configuration_without_secrets(self):
         env = {
