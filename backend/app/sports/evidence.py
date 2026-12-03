@@ -36,7 +36,7 @@ def serialize_evidence(row: MatchEvidence) -> dict:
         "source_external_id": row.source_external_id,
         "published_at": row.published_at, "observed_at": row.observed_at,
         "expires_at": row.expires_at, "confidence": row.confidence,
-        "status": row.status, "content_hash": row.content_hash,
+        "status": row.status, "verified_at": row.verified_at, "content_hash": row.content_hash,
     }
 
 
@@ -119,6 +119,7 @@ def verify_evidence(db: Session, evidence_id: int, verified_by: str = "local_res
         db.flush()
         return serialize_evidence(row)
     row.status = "verified"
+    row.verified_at = datetime.now(timezone.utc)
     db.flush()
     return {**serialize_evidence(row), "verified_by": verified_by}
 
@@ -130,6 +131,7 @@ def evidence_as_of(db: Session, match_id: int, as_of: datetime) -> list[dict]:
     rows = db.scalars(select(MatchEvidence).where(
         MatchEvidence.match_id == match_id,
         MatchEvidence.status == "verified",
+        MatchEvidence.verified_at <= as_of,
         MatchEvidence.observed_at <= as_of,
         or_(MatchEvidence.published_at.is_(None), MatchEvidence.published_at <= as_of),
         or_(MatchEvidence.expires_at.is_(None), MatchEvidence.expires_at > as_of),
