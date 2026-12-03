@@ -58,7 +58,7 @@ class LivePredictionEvaluation(Base):
     __tablename__ = "live_prediction_evaluations"
     id: Mapped[int] = mapped_column(primary_key=True)
     snapshot_id: Mapped[int] = mapped_column(ForeignKey("live_prediction_snapshots.id", ondelete="CASCADE"),
-        nullable=False, unique=True, index=True)
+        nullable=False, unique=True)
     match_id: Mapped[int] = mapped_column(ForeignKey("matches.id", ondelete="CASCADE"), nullable=False, index=True)
     sport: Mapped[str] = mapped_column(String(30), nullable=False, index=True)
     model_version: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
