@@ -3,7 +3,7 @@ import {useEffect,useState} from "react";
 const API=process.env.NEXT_PUBLIC_API_BASE_URL||"http://localhost:8000";
 const fmt=(value)=>value===null||value===undefined?"—":Number(value).toFixed(4);
 export default function Models(){
- const [sport,setSport]=useState("cricket"),[models,setModels]=useState([]),[monitoring,setMonitoring]=useState({}),[history,setHistory]=useState({}),[expanded,setExpanded]=useState({}),[error,setError]=useState(""),[busy,setBusy]=useState(false),[result,setResult]=useState(null);
+ const [sport,setSport]=useState("cricket"),[models,setModels]=useState([]),[monitoring,setMonitoring]=useState({}),[liveEvaluation,setLiveEvaluation]=useState(null),[history,setHistory]=useState({}),[expanded,setExpanded]=useState({}),[error,setError]=useState(""),[busy,setBusy]=useState(false),[result,setResult]=useState(null);
  async function load(){
   try{
    const response=await fetch(API+"/api/v1/models?sport="+sport,{cache:"no-store"});
@@ -12,7 +12,10 @@ export default function Models(){
    const summaries=await Promise.all(rows.map(async model=>{
     try{const r=await fetch(API+"/api/v1/models/"+model.id+"/monitoring?limit=1",{cache:"no-store"});if(!r.ok)return [model.id,null];const d=await r.json();return [model.id,d.items?.[0]||null]}catch{return [model.id,null]}
    }));
-   setMonitoring(Object.fromEntries(summaries));setError("");
+   setMonitoring(Object.fromEntries(summaries));
+   const liveResponse=await fetch(API+"/api/v1/live/evaluations/summary?sport="+sport,{cache:"no-store"});
+   if(liveResponse.ok)setLiveEvaluation(await liveResponse.json());else setLiveEvaluation(null);
+   setError("");
   }catch(e){setError(e.message)}
  }
  useEffect(()=>{load()},[sport]);
@@ -37,6 +40,11 @@ export default function Models(){
    <button disabled={busy} onClick={()=>act("/api/v1/models/monitoring/refresh",{sport,window_days:90,min_samples:20})}>Run monitoring</button>
    <button onClick={load}>Refresh registry</button>
   </div>
+  <section className="panel">
+   <div className="platform-toolbar"><div><h3>Live prediction evaluation</h3><p className="muted">Observed live snapshots scored against completed match results. This is monitoring, not proof of calibration.</p></div><b>{liveEvaluation?.count||0} evaluated snapshots</b></div>
+   {liveEvaluation?.by_model?.length?<div className="platform-grid">{liveEvaluation.by_model.map(item=><article className="platform-row" key={item.model_version}><b>{item.model_version}</b><p>{item.count} snapshots · log loss {fmt(item.log_loss)} · Brier {fmt(item.brier_score)}</p></article>)}</div>:<p className="muted">No completed live snapshots have been evaluated yet. Evaluations are queued when a match with live prediction snapshots receives its completed result.</p>}
+   {liveEvaluation?.confidence_buckets?.some(item=>item.count>0)&&<div><b>Confidence vs observed accuracy</b><div className="model-metrics">{liveEvaluation.confidence_buckets.filter(item=>item.count>0).map(item=><div key={item.range}><small>{item.range} · n={item.count}</small><b>{item.accuracy===null?"—":(item.accuracy*100).toFixed(1)+"% accuracy"}</b><small>Mean confidence {item.mean_confidence===null?"—":(item.mean_confidence*100).toFixed(1)+"%"}</small></div>)}</div></div>}
+  </section>
   {error&&<p className="error">{error}</p>}
   {result&&<section className="panel"><div className="platform-toolbar"><h3>Latest operation</h3><button onClick={()=>setResult(null)}>Dismiss</button></div><pre>{JSON.stringify(result,null,2)}</pre></section>}
   <section className="platform-grid">
