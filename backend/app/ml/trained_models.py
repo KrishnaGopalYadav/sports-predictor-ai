@@ -97,13 +97,19 @@ def train_candidate(db,sport):
     version=f"{sport}-softmax-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')}"
     model=ModelVersion(sport=sport,model_name="Chronological team-form softmax",model_version=version,
         feature_set_version=FEATURE_SET_VERSION,classes_json=json.dumps(classes),test_match_ids_json=json.dumps([r[0].id for r in test]),means_json=json.dumps(means),
-        scales_json=json.dumps(scales),coefficients_json=json.dumps(w),intercepts_json=json.dumps(b),temperature=1.0,
+        scales_json=json.dumps(scales),coefficients_json=json.dumps(w),intercepts_json=json.dumps(b),temperature=temperature,
+        calibration_match_ids_json=json.dumps([r[0].id for r in calibration]),calibration_count=len(calibration),
+        calibration_log_loss=calibration_logloss,calibration_brier=calibration_brier,
+        calibration_start=calibration[0][0].scheduled_at,calibration_cutoff=calibration[-1][0].scheduled_at,
         train_count=len(train),test_count=len(test),log_loss=logloss,brier_score=brier,status="candidate",
         train_cutoff=train[-1][0].scheduled_at,test_start=test[0][0].scheduled_at,created_at=datetime.now(timezone.utc))
     db.add(model); db.flush()
     return {"model_id":model.id,"model_version":version,"sport":sport,"status":"candidate",
-        "train_count":len(train),"test_count":len(test),"log_loss":logloss,"brier_score":brier,
-        "train_cutoff":model.train_cutoff,"test_start":model.test_start,"classes":classes,
+        "train_count":len(train),"calibration_count":len(calibration),"test_count":len(test),
+        "temperature":temperature,"calibration_log_loss":calibration_logloss,"calibration_brier":calibration_brier,
+        "log_loss":logloss,"brier_score":brier,"train_cutoff":model.train_cutoff,
+        "calibration_start":model.calibration_start,"calibration_cutoff":model.calibration_cutoff,
+        "test_start":model.test_start,"classes":classes,
         "note":"Chronological holdout metrics; not a guarantee of future performance."}
 
 def predict_with_champion(db,match_id):
