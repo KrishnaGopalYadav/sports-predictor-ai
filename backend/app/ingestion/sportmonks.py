@@ -5,6 +5,7 @@ or database payloads and does not activate a subscription by itself.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 import urllib.error
