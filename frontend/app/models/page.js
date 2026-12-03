@@ -1,16 +1,17 @@
 "use client";
 import {useEffect,useState} from "react";
-const API=process.env.NEXT_PUBLIC_API_BASE_URL||"http://localhost:8000";
+import {apiFetch} from "../../lib/api";
+import {AuthGate} from "../../components/AuthProvider";
 const fmt=(value)=>value===null||value===undefined?"—":Number(value).toFixed(4);
 export default function Models(){
  const [sport,setSport]=useState("cricket"),[models,setModels]=useState([]),[monitoring,setMonitoring]=useState({}),[history,setHistory]=useState({}),[expanded,setExpanded]=useState({}),[error,setError]=useState(""),[busy,setBusy]=useState(false),[result,setResult]=useState(null);
  async function load(){
   try{
-   const response=await fetch(API+"/api/v1/models?sport="+sport,{cache:"no-store"});
+   const response=await apiFetch("/api/v1/models?sport="+sport,{cache:"no-store"});
    if(!response.ok)throw Error(await response.text());
    const rows=await response.json();setModels(rows);
    const summaries=await Promise.all(rows.map(async model=>{
-    try{const r=await fetch(API+"/api/v1/models/"+model.id+"/monitoring?limit=1",{cache:"no-store"});if(!r.ok)return [model.id,null];const d=await r.json();return [model.id,d.items?.[0]||null]}catch{return [model.id,null]}
+    try{const r=await apiFetch("/api/v1/models/"+model.id+"/monitoring?limit=1",{cache:"no-store"});if(!r.ok)return [model.id,null];const d=await r.json();return [model.id,d.items?.[0]||null]}catch{return [model.id,null]}
    }));
    setMonitoring(Object.fromEntries(summaries));setError("");
   }catch(e){setError(e.message)}
@@ -18,17 +19,17 @@ export default function Models(){
  useEffect(()=>{load()},[sport]);
  async function act(path,body={}){
   setBusy(true);setError("");
-  try{const r=await fetch(API+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.detail||"Request failed");setResult(d);await load()}
+  try{const r=await apiFetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.detail||"Request failed");setResult(d);await load()}
   catch(e){setError(e.message)}finally{setBusy(false)}
  }
  async function showHistory(model){
   const next=!expanded[model.id];setExpanded(s=>({...s,[model.id]:next}));
   if(next&&!history[model.id]){
-   try{const r=await fetch(API+"/api/v1/models/"+model.id+"/monitoring?limit=15",{cache:"no-store"});if(!r.ok)throw Error(await r.text());const d=await r.json();setHistory(s=>({...s,[model.id]:d.items||[]}))}
+   try{const r=await apiFetch("/api/v1/models/"+model.id+"/monitoring?limit=15",{cache:"no-store"});if(!r.ok)throw Error(await r.text());const d=await r.json();setHistory(s=>({...s,[model.id]:d.items||[]}))}
    catch(e){setError(e.message)}
   }
  }
- return <main className="platform-page">
+ return <AuthGate role="admin"><main className="platform-page">
   <p className="eyebrow">MODEL GOVERNANCE</p><h1>Training & model registry</h1>
   <p className="muted">Chronological candidates, untouched holdout metrics, rolling performance monitoring and reversible champion promotion.</p>
   <div className="platform-toolbar">
