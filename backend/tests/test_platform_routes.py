@@ -33,6 +33,8 @@ class PlatformRouteTests(unittest.TestCase):
         match=self.db.query(Match).filter_by(external_id="test:terminal-1").one()
         self.assertEqual(match.status,MatchStatus.completed)
         self.assertEqual(match.result,"home")
+        stored_kickoff=match.scheduled_at.replace(tzinfo=timezone.utc) if match.scheduled_at.tzinfo is None else match.scheduled_at
+        self.assertEqual(stored_kickoff.isoformat(),kickoff)
         self.assertEqual(second["status_regressions_prevented"],1)
 
     def test_live_event_dedup_and_prediction(self):
