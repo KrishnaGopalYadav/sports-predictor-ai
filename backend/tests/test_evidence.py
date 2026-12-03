@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
@@ -49,12 +49,14 @@ class MatchEvidenceTests(unittest.TestCase):
         created = ingest_evidence(self.db, self.payload)
         self.db.commit()
         self.assertEqual(created["status"], "pending")
-        as_of = datetime(2026, 12, 2, tzinfo=timezone.utc)
-        self.assertEqual(evidence_as_of(self.db, self.match.id, as_of), [])
         verified = verify_evidence(self.db, created["id"])
         self.db.commit()
         self.assertEqual(verified["status"], "verified")
-        self.assertEqual(len(evidence_as_of(self.db, self.match.id, as_of)), 1)
+        self.assertEqual(verified["verified_by"], "local_researcher")
+        before_verification = verified["verified_at"] - timedelta(seconds=1)
+        after_verification = verified["verified_at"] + timedelta(seconds=1)
+        self.assertEqual(evidence_as_of(self.db, self.match.id, before_verification), [])
+        self.assertEqual(len(evidence_as_of(self.db, self.match.id, after_verification)), 1)
         before_observation = datetime(2026, 12, 1, 8, 30, tzinfo=timezone.utc)
         self.assertEqual(evidence_as_of(self.db, self.match.id, before_observation), [])
         after_expiry = datetime(2027, 1, 1, tzinfo=timezone.utc)
