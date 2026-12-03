@@ -1,6 +1,8 @@
 "use client";
 import {useEffect,useState} from "react";
-const API=process.env.NEXT_PUBLIC_API_BASE_URL||"http://localhost:8000";\nconst TOKEN_KEY="sports_predictor_session";\nfunction authHeaders(){const token=typeof window!=="undefined"?localStorage.getItem(TOKEN_KEY):"";return token?{Authorization:"Bearer "+token}:{}}
+const API=process.env.NEXT_PUBLIC_API_BASE_URL||"http://localhost:8000";
+const TOKEN_KEY="sports_predictor_session";
+function authHeaders(){const token=typeof window!=="undefined"?localStorage.getItem(TOKEN_KEY):"";return token?{Authorization:"Bearer "+token}:{}}
 function freshness(value){if(value==="fresh")return "Fresh";if(value==="stale")return "Stale";if(value==="not_configured")return "Not configured";if(value==="configured_never_synced")return "Configured · awaiting first sync";if(value==="configured_no_active_feed_data")return "Configured · no live data yet";if(value==="configured_no_documents")return "Configured · awaiting documents";return value||"Unknown";}
 export default function Operations(){
  const [jobs,setJobs]=useState([]),[alerts,setAlerts]=useState([]),[providers,setProviders]=useState(null),[error,setError]=useState(""),[unreadOnly,setUnreadOnly]=useState(false),[lastChecked,setLastChecked]=useState(null);
