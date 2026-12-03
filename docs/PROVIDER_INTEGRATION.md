@@ -257,3 +257,10 @@ A provider sync may re-send delayed fixture snapshots. The normalized fixture in
 Live event ingestion now looks up the latest pre-match prediction created strictly before scheduled kickoff. When available, the score-state heuristic combines its current-state distribution with that frozen pre-match prior and stores the source prediction ID, model version and prior probabilities in the live snapshot. This prevents the in-play estimate from ignoring the team's pre-match strength entirely.
 
 If no valid pre-match prediction exists, the system retains the original score-state-only heuristic and reports that no prior was used. The prior-adjusted version is still explicitly experimental and uncalibrated; multiplying normalized prior and score-state distributions is a transparent heuristic combination, not a trained Bayesian likelihood model. It must be evaluated against chronological ball-by-ball/score-event backtests before any production accuracy claim.
+
+
+## Live prediction evaluation after match completion
+
+Every persisted live probability snapshot is frozen with its score state and model version. When a match with live snapshots is marked completed or its final scorecard is ingested, the worker queues `live_prediction_evaluation`. The evaluator scores each snapshot once against the final result and stores log loss, multiclass Brier score, predicted class and confidence in `live_prediction_evaluations`. Re-running the job is idempotent; frozen probabilities are never overwritten.
+
+Read per-match results from `GET /api/v1/matches/{match_id}/live/evaluations` and aggregated model-version metrics/confidence buckets from `GET /api/v1/live/evaluations/summary?sport=cricket|football`. The Model Lab displays these observed results. Confidence buckets compare the winning predicted probability with empirical accuracy; they are diagnostics, not a guarantee of calibration. Meaningful calibration claims still require sufficient real completed matches, representative competition coverage and chronological evaluation.

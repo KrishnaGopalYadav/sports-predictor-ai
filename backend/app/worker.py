@@ -224,6 +224,9 @@ def run_once():
             elif job.job_type=="post_match_evaluation":
                 from app.ml.post_match_learning import evaluate_completed_match
                 evaluate_completed_match(db,int(payload["match_id"]))
+            elif job.job_type=="live_prediction_evaluation":
+                from app.ml.live_evaluation import evaluate_live_predictions
+                evaluate_live_predictions(db,int(payload["match_id"]))
             elif job.job_type=="model_training":
                 from app.ml.trained_models import train_candidate
                 train_candidate(db,str(payload["sport"]))

@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.database import Base
 from app.models import Match, MatchStatus, Sport, Team, Prediction
 from app.sports import platform_models  # noqa
+from app.sports.platform_models import LivePredictionSnapshot, BackgroundJob
 from app.sports.platform_models import LivePredictionSnapshot
 from app.api.platform_routes import sync_fixtures, ingest_live_events, get_live_match, add_research_document, search_research, provider_status, create_match_evidence, verify_match_evidence, list_match_evidence, get_evidence_review_queue, resolve_match_evidence, _live_probs
 
@@ -38,6 +39,26 @@ class PlatformRouteTests(unittest.TestCase):
         stored_kickoff=match.scheduled_at.replace(tzinfo=timezone.utc) if match.scheduled_at.tzinfo is None else match.scheduled_at
         self.assertEqual(stored_kickoff.isoformat(),kickoff)
         self.assertEqual(second["status_regressions_prevented"],1)
+
+    def test_fixture_completion_queues_live_snapshot_evaluation(self):
+        home,away=Team(sport=Sport.football,name="Eval Home"),Team(sport=Sport.football,name="Eval Away")
+        self.db.add_all([home,away]); self.db.flush()
+        kickoff=(datetime.now(timezone.utc)-timedelta(hours=2)).isoformat()
+        match=Match(sport=Sport.football,external_id="test:eval-fixture",home_team_id=home.id,
+            away_team_id=away.id,scheduled_at=datetime.fromisoformat(kickoff),
+            status=MatchStatus.scheduled)
+        self.db.add(match); self.db.flush()
+        self.db.add(LivePredictionSnapshot(match_id=match.id,state_version=1,model_version="live-v1",
+            probability_home=0.6,probability_draw=0.2,probability_away=0.2,feature_snapshot="{}",
+            status="experimental",created_at=datetime.now(timezone.utc)-timedelta(minutes=30)))
+        self.db.commit()
+        sync_fixtures({"provider":"test","sport":"football","fixtures":[{
+            "external_id":"eval-fixture","scheduled_at":kickoff,
+            "home_team":"Eval Home","away_team":"Eval Away","status":"completed","result":"home"
+        }]},None,self.db)
+        job=self.db.query(BackgroundJob).filter_by(job_type="live_prediction_evaluation").one()
+        self.assertEqual(job.status,"queued")
+        self.assertEqual(json.loads(job.payload)["match_id"],match.id)
 
     def test_live_event_dedup_and_prediction(self):
         home,away=Team(sport=Sport.football,name="Home"),Team(sport=Sport.football,name="Away")
