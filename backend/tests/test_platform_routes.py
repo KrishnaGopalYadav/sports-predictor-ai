@@ -4,9 +4,10 @@ from datetime import datetime, timezone, timedelta
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from app.database import Base
-from app.models import Match, MatchStatus, Sport, Team
+from app.models import Match, MatchStatus, Sport, Team, Prediction
 from app.sports import platform_models  # noqa
-from app.api.platform_routes import sync_fixtures, ingest_live_events, get_live_match, add_research_document, search_research, provider_status, create_match_evidence, verify_match_evidence, list_match_evidence, get_evidence_review_queue, resolve_match_evidence
+from app.sports.platform_models import LivePredictionSnapshot
+from app.api.platform_routes import sync_fixtures, ingest_live_events, get_live_match, add_research_document, search_research, provider_status, create_match_evidence, verify_match_evidence, list_match_evidence, get_evidence_review_queue, resolve_match_evidence, _live_probs
 
 class PlatformRouteTests(unittest.TestCase):
     def setUp(self):
@@ -51,6 +52,31 @@ class PlatformRouteTests(unittest.TestCase):
         self.assertEqual(duplicate["duplicates"],1)
         live=get_live_match(match.id,self.db)
         self.assertTrue(live["available"]); self.assertIsNotNone(live["prediction"])
+
+    def test_live_probability_uses_frozen_pre_match_prediction_as_prior(self):
+        home,away=Team(sport=Sport.football,name="Prior Home"),Team(sport=Sport.football,name="Prior Away")
+        self.db.add_all([home,away]); self.db.flush()
+        now=datetime.now(timezone.utc)
+        match=Match(sport=Sport.football,home_team_id=home.id,away_team_id=away.id,
+            scheduled_at=now-timedelta(hours=1),status=MatchStatus.live)
+        self.db.add(match); self.db.flush()
+        prior=Prediction(match_id=match.id,model_version="football-prior-v3",
+            created_at=now-timedelta(hours=2),feature_snapshot="{}",
+            probability_home=0.8,probability_draw=0.1,probability_away=0.1)
+        self.db.add(prior); self.db.commit()
+        state={"home_score":0,"away_score":0,"minute":1}
+        event={"external_event_id":"prior-event-1","occurred_at":now.isoformat(),
+            "event_type":"score_update","state":state}
+        result=ingest_live_events(match.id,{"provider":"test","events":[event]},None,self.db)
+        baseline=_live_probs("football",state)
+        self.assertTrue(result["pre_match_prior_used"])
+        self.assertEqual(result["pre_match_prediction_id"],prior.id)
+        self.assertGreater(result["probabilities"]["home"],baseline["home"])
+        self.assertLess(result["probabilities"]["away"],baseline["away"])
+        snapshot=self.db.query(LivePredictionSnapshot).filter_by(match_id=match.id).one()
+        self.assertEqual(snapshot.model_version,"inplay-prior-adjusted-heuristic-v2")
+        features=json.loads(snapshot.feature_snapshot)
+        self.assertEqual(features["pre_match_prior"]["prediction_id"],prior.id)
 
     def test_provider_status_reports_configuration_without_secrets(self):
         env = {
