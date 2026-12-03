@@ -23,7 +23,6 @@ def upgrade():
         sa.Column("brier_score", sa.Float(), nullable=False),
         sa.Column("evaluated_at", sa.DateTime(timezone=True), nullable=False),
     )
-    op.create_index("ix_live_prediction_evaluations_snapshot_id", "live_prediction_evaluations", ["snapshot_id"])
     op.create_index("ix_live_prediction_evaluations_match_id", "live_prediction_evaluations", ["match_id"])
     op.create_index("ix_live_prediction_evaluations_sport", "live_prediction_evaluations", ["sport"])
     op.create_index("ix_live_prediction_evaluations_model_version", "live_prediction_evaluations", ["model_version"])
@@ -33,5 +32,4 @@ def downgrade():
     op.drop_index("ix_live_prediction_evaluations_model_version", table_name="live_prediction_evaluations")
     op.drop_index("ix_live_prediction_evaluations_sport", table_name="live_prediction_evaluations")
     op.drop_index("ix_live_prediction_evaluations_match_id", table_name="live_prediction_evaluations")
-    op.drop_index("ix_live_prediction_evaluations_snapshot_id", table_name="live_prediction_evaluations")
     op.drop_table("live_prediction_evaluations")
