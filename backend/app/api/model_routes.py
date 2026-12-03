@@ -28,7 +28,7 @@ def list_models(sport:str|None=None,db:Session=Depends(get_db)):
         if sport not in ("cricket","football"): raise HTTPException(422,detail="invalid sport")
         q=q.filter_by(sport=sport)
     rows=q.order_by(ModelVersion.created_at.desc()).limit(100).all()
-    return [{"id":m.id,"sport":m.sport,"model_name":m.model_name,"model_version":m.model_version,
+    return [{"id":m.id,"sport":m.sport,"model_name":m.model_name,"model_version":m.model_version,"feature_set_version":m.feature_set_version,
         "status":m.status,"train_count":m.train_count,"calibration_count":m.calibration_count,"test_count":m.test_count,
         "temperature":m.temperature,"calibration_log_loss":m.calibration_log_loss,"calibration_brier":m.calibration_brier,
         "log_loss":m.log_loss,"brier_score":m.brier_score,"created_at":m.created_at} for m in rows]
