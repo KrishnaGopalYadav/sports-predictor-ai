@@ -139,6 +139,9 @@ def _evidence_features(db: Session, target: Match, as_of: datetime, home: Team, 
 
     def team_for(record: dict, value: dict) -> int | None:
         key = record.get("subject_key")
+        explicit_team = value.get("team_id")
+        if str(explicit_team) in {str(home.id), str(away.id)}:
+            return int(explicit_team)
         if record.get("subject_type") == "team":
             candidate = value.get("team_id", key)
             if str(candidate) in {str(home.id), str(away.id)}:
