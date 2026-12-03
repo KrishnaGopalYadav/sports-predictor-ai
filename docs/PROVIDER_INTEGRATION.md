@@ -250,3 +250,10 @@ Human verification is currently a local research-workspace workflow, not product
 ## Fixture state reconciliation
 
 A provider sync may re-send delayed fixture snapshots. The normalized fixture ingestion protects terminal `completed` and `cancelled` matches from regressing to `scheduled` or `live`; terminal-to-terminal corrections (for example, a cancelled fixture later confirmed completed) remain possible. The sync response and provider-sync audit detail report how many regressions were prevented. A provider that legitimately reopens a terminal fixture should use a new stable fixture identity or a separately reviewed correction workflow rather than relying on a stale status payload.
+
+
+## Live probability prior adjustment
+
+Live event ingestion now looks up the latest pre-match prediction created strictly before scheduled kickoff. When available, the score-state heuristic combines its current-state distribution with that frozen pre-match prior and stores the source prediction ID, model version and prior probabilities in the live snapshot. This prevents the in-play estimate from ignoring the team's pre-match strength entirely.
+
+If no valid pre-match prediction exists, the system retains the original score-state-only heuristic and reports that no prior was used. The prior-adjusted version is still explicitly experimental and uncalibrated; multiplying normalized prior and score-state distributions is a transparent heuristic combination, not a trained Bayesian likelihood model. It must be evaluated against chronological ball-by-ball/score-event backtests before any production accuracy claim.
