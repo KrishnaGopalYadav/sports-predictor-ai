@@ -380,7 +380,11 @@ def _cricket_state(fixture: dict[str, Any]) -> dict[str, Any]:
         innings = _items(fixture.get("scoreboards"))
     if not innings:
         return {}
-    innings.sort(key=lambda row: int(row.get("inning") or row.get("scoreboard") or 0))
+    def inning_order(row: dict[str, Any]) -> int:
+        raw_order = str(row.get("inning") or row.get("scoreboard") or "0")
+        digits = "".join(character for character in raw_order if character.isdigit())
+        return int(digits or 0)
+    innings.sort(key=inning_order)
     current = innings[-1]
     team_id = current.get("team_id")
     batting_team = "home" if local_id is not None and str(team_id) == str(local_id) else (
