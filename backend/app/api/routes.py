@@ -4,6 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.api.auth_routes import require_admin
+from app.user_models import User
 from app.models import Match, Prediction
 from app.api.schemas import EvaluationRequest, PredictionCreate, PredictionRead
 from app.ml.evaluation import score_predictions
@@ -25,7 +27,7 @@ def get_baseline(payload: dict):
 
 
 @router.post("/predictions", response_model=PredictionRead, status_code=201)
-def create_prediction(payload: PredictionCreate, db: Session = Depends(get_db)):
+def create_prediction(payload: PredictionCreate, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
     match = db.get(Match, payload.match_id)
     if match is None:
         raise HTTPException(status_code=404, detail="match not found")
@@ -99,7 +101,7 @@ def predict_player(payload: dict, db: Session = Depends(get_db)):
 
 
 @router.post("/simulation/run")
-def simulation_run(db: Session = Depends(get_db)):
+def simulation_run(db: Session = Depends(get_db), admin: User = Depends(require_admin)):
     result = run_simulation()
     db.add(LearningEvent(
         event_type="simulation_completed", status="passed",
@@ -156,7 +158,7 @@ from app.sports.feature_models import FeatureSnapshot
 
 
 @router.post("/features/snapshot/{match_id}")
-def create_feature_snapshot(match_id: int, lookback: int = 5, db: Session = Depends(get_db)):
+def create_feature_snapshot(match_id: int, lookback: int = 5, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
     try:
         result = build_match_features(db, match_id, lookback)
         db.commit()
@@ -197,7 +199,7 @@ from app.ml.walk_forward import run_walk_forward_elo, get_backtest_run
 
 
 @router.post("/backtests/elo")
-def create_elo_backtest(payload: dict, db: Session = Depends(get_db)):
+def create_elo_backtest(payload: dict, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
     try:
         result = run_walk_forward_elo(
             db,
@@ -231,7 +233,7 @@ from app.sports.evidence_models import MatchEvidence
 
 
 @router.post("/evidence")
-def create_evidence(payload: dict, db: Session = Depends(get_db)):
+def create_evidence(payload: dict, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
     try:
         result = ingest_evidence(db, payload)
         db.commit()
@@ -245,7 +247,7 @@ def create_evidence(payload: dict, db: Session = Depends(get_db)):
 
 
 @router.post("/evidence/{evidence_id}/verify")
-def review_evidence(evidence_id: int, db: Session = Depends(get_db)):
+def review_evidence(evidence_id: int, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
     try:
         result = verify_evidence(db, evidence_id)
         db.commit()
