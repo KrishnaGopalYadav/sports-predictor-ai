@@ -84,3 +84,37 @@ This document is the implementation source of truth for the private research pro
 - Keep all production deployment gates disabled.
 - Do not configure a public domain or publish binaries during implementation.
 - Do not claim live, RAG, ML, or accuracy capabilities until the corresponding completion gate passes.
+
+# 10. Billion-account and high-load readiness plan
+
+A billion registered accounts is a long-term design goal, not a current capacity claim or a reason to overbuild before private validation. Product must define DAU/MAU, peak concurrency, peak read/write/event QPS, hot-match fanout, geography, retention, latency and availability targets before capacity estimates or vendor commitments. Real-time accuracy depends on provider publication, coverage and correction SLAs as well as our pipeline; infrastructure alone cannot guarantee it.
+
+| Phase | Priority and owner | Work and exit evidence |
+|---|---|---|
+| 0. Scope and baseline | P0; product, data, platform | Approve user/traffic scenarios, sports/competitions, provider contracts/licensing, freshness definitions, initial SLOs and launch scope. Capture deployment topology and DB/data counts. Produce threat model and cost envelope. |
+| 1. Private trustworthy vertical slice | P0; data, ML | Select one initial competition per sport and approved sources. Run idempotent ingest, reconciliation and correction handling; record raw manifests, provenance and as-of snapshots. Establish baseline models, proper scoring/calibration, stale-data suppression and frozen prediction ledger. |
+| 2. 2–3 month prospective validation | P0; product, data, ML | Operate privately through the observation period. Track coverage/freshness, late/corrected events, pre-match/live metrics, player outcomes, calibration by segment, failures and fixed-versus-adaptive comparison. Publish an internal evidence report; no public accuracy claim without it. |
+| 3. Production-like single-region pilot | P1; platform, security | Add managed deployment, workload identity/secrets, auth/rate limits, observability/on-call, backups/restore drills, migration safety, provider circuit breakers, durable event handoff and runbooks. Validate recovery/moderate load before a bounded private cohort. |
+| 4. Multi-cell/global read path | P1; platform, client | Separate ingestion/API/inference/fanout pools; add read projections, CDN/cache rules, regional routing, bounded SSE/WebSocket fanout and client snapshot/reconnect semantics. Run hot-match load/soak/spike tests at an approved workload. |
+| 5. Multi-region/billion-account capacity | P2; platform, SRE, security | Add cell ownership/fencing, replicated logs, partitioned storage, regional failover, residency/deletion controls, abuse protection, cost governance and tested disaster recovery. Demonstrate SLO/cost at registered-user and peak-concurrency scenarios independently. |
+| 6. Public-release decision | Gate; product, legal, security, data | Pass data, model, live, privacy/security, licensing, reliability, platform and validation gates; review incident/rollback readiness and performance report. Public deployment stays disabled until this decision. |
+
+## 10.1 Immediate pending work from the project side
+
+1. Confirm whether “billion users” means registered accounts, monthly active users or a specific peak-concurrency target; approve a workload model.
+2. Select the first production-intended cricket/football competitions and confirm licensed-provider coverage, event latency, correction semantics, rate limits, retention and redistribution rights.
+3. Supply/configure owner-held provider credentials and local feed endpoints; capture real manifests and source-to-database reconciliation evidence.
+4. Finish the local Alembic metadata check noted in the current draft PR; review/merge that metadata fix through normal PR process before schema evolution.
+5. Implement the trustworthy event path: durable receipt, inbox/outbox, correction/replay, versioned projection, stale/conflict abstention and frozen pre-match/live snapshots.
+6. Establish the prediction ledger/dashboard for log loss, Brier/RPS, calibration, coverage, freshness, player outcomes and fixed-versus-adaptive evaluation.
+7. Complete the private 2–3 month observation; record results and failure modes.
+8. Complete security/privacy review, backup/restore, observability/on-call, incident/rollback runbooks, platform QA and sports-data/legal review.
+9. Define and run realistic capacity tests; evolve to regional cells only after measured bottlenecks require them.
+
+## 10.2 Decisions to keep open until evidence exists
+
+Keep cloud, broker, cache, database-sharding, inference-runtime and region choices replaceable until provider contracts, query patterns, target workload and cost tests are known. Preserve seams now: versioned contracts, idempotent handlers, immutable events, partition keys, read/write separation, model/data lineage and explicit stale states. Do not move the private research system to a complex multi-region stack before validation establishes product value and traffic shape.
+
+## 10.3 Release gate
+
+High-load architecture does not relax the existing private validation gate. No public prediction service or accuracy claim should be approved until the 2–3 month real-world observation report, data coverage/freshness evidence, calibrated time-aware results, model governance, provider licensing, security/reliability review and rollback evidence are complete. Billion-account readiness requires separate measured capacity/failover evidence.
