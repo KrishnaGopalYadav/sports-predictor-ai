@@ -1236,3 +1236,101 @@ Scale in stages: local validation; production-like single-region pilot; multi-ce
 The immediate objective remains private real-world validation for 2–3 months. Do not build a multi-region billion-user stack before prediction and data quality are measurable. Preserve immutable provenance, event contracts, freshness semantics, idempotency, load isolation and versioned snapshots so scaling does not change prediction meaning.
 
 Before public release, pass the existing data, prediction, live, learning, product, platform, security/reliability and private-observation gates in the product backlog. Before claiming high-load readiness, also approve workload scenarios, provider SLAs/licensing, SLOs, load/soak results, regional failover, cost envelope and operational ownership.
+
+# 33. Contemporary product benchmark and capability requirements (reviewed 2026-12-13)
+
+This is a representative global scan, not an exhaustive catalogue or a claim that all competitors offer every feature in every region/competition. Rights, feeds, subscription tiers and sport coverage vary. The benchmark is used to shape product requirements; it does not authorize copying proprietary data, ratings, text, models or UI.
+
+| Product category / representative platforms | Publicly described capabilities | Design implication |
+|---|---|---|
+| Global live-score and fan platforms: [Sofascore](https://corporate.sofascore.com/about), [Flashscore](https://www.flashscore.com/faq/information/) | Broad sports/tournament coverage; live scores, fixtures, tables, match/player stats, favorite teams/players, personalized alerts; selected products add player ratings, heatmaps/shotmaps, momentum, live commentary, news/video and community features. Sofascore describes 20+ sports and 20,000+ tournaments; Flashscore describes 35+ sports and localized content. | Multi-sport and competition browsing, personalized notification controls, fast live match centre, player/team profiles and visual match context are baseline fan expectations. Coverage labels and source freshness must be honest. |
+| Cricket specialists: [Cricbuzz](https://m.cricbuzz.com/mobileapps), [ESPNcricinfo](https://espnpressroom.com/press-release/espncricinfo-raises-game-relaunched-website-app/) | Ball-by-ball scores and commentary, full scorecards, schedules, player profiles, rankings/records, tournament coverage, news/editorial, video and alerts. | Cricket needs innings/over/delivery-native data, scorecard reconstruction, tournament context and a readable ball timeline; generic event cards are inadequate. |
+| Data/analytics and model providers: [Opta Predictions](https://www.statsperform.com/products/opta-predictions/), [Sportradar](https://docs.sportradar.com/resources/sports-data-api), [Sportmonks predictions](https://www.sportmonks.com/football-api/football-predictions-api/) | Licensed live and historical feeds, player/team statistics, live win probabilities, match/season/tournament outcomes, player predictions, score/next-event projections, momentum, model history and performance measures. Product scope depends on sport and entitlement. | Treat data licensing, provider SLAs, coverage, corrections, model transparency and prediction history as first-class dependencies. Build a provider-neutral ingestion boundary; do not assume one provider covers every sport/competition. |
+| Prediction-led products: [sport.dev](https://sport.dev/), [Statz projections](https://statz.ai/projections), [TuringStats](https://apps.apple.com/us/app/turingstats-ai-sports-picks/id6765695605) | Some products publish scored prediction histories, team/player ratings, probabilities, score projections, player-stat/fantasy projections, league-table projections, per-model rationales, consensus/dissent and accuracy leaderboards. Their coverage and refresh cadence differ. | Publish immutable forecast vintages and graded outcomes. Show calibration and model disagreement, not just a winner pick. Separate genuine model predictions from LLM-generated commentary. |
+
+## 33.1 Product capability set
+
+The long-term product should include the capability families below, gated by data rights and evidence. This is a product scope map, not a promise that all features ship in R1.
+
+1. **Discover and follow:** global sports/competition/season catalog, fixture calendar by local time, search, favorite sports/teams/players/matches, standings, form, schedule, roster, player/team profiles, timezone/language/accessibility controls and synchronized preferences.
+2. **Follow live:** match centre with authoritative score, sport-native timeline (cricket ball/over/innings; football clock/period/events), lineup/availability, team/player stats, current standings, source freshness, correction notice, reconnect/recovery and configurable alerts.
+3. **Understand performance:** historical comparisons, head-to-head, team/player trends, contextual splits by competition/season/venue/role, scorecards, player ratings with methodology, shot/heat/pass maps and momentum only where the underlying licensed data supports them.
+4. **Forecast outcomes:** pre-match and live win/draw/loss probabilities, score/run/goal distributions, team-stat ranges, player-outcome distributions, match simulation, tournament/season table paths and qualification/title/relegation probabilities. State the forecast horizon, assumptions and uncertainty.
+5. **Investigate and learn:** source-linked research briefings, evidence conflict/freshness view, “what changed and why” forecast movement, prediction ledger, model-by-model comparison, benchmark/baseline comparison, calibration/reliability pages and settled historical results.
+6. **Personalize and participate:** watchlists, event/threshold alerts, cross-device state, multi-match live board, optional crowd forecasts/polls and forecast challenges. User/community opinions are not ground truth or model labels.
+7. **Explain in natural language:** an assistant that answers questions from retrieved, timestamped evidence and model outputs, links citations, explains disagreement and abstains when data is missing. It must never invent facts or set numeric probabilities.
+
+Use a phased roadmap: validated cricket T20 and one football competition first; expand competitions via configuration/provider qualification; expand sports only when a sport adapter, event schema, model/evaluation plan and sufficient licensed data exist. Do not claim “all sports” based on a generic registry.
+
+## 33.2 Product opportunities to differentiate
+
+These are design proposals, not competitor claims:
+
+- **Forecast audit ledger:** immutable pre-match and live forecast versions, exact data/model cutoff, correction lineage, eventual result and proper scoring metrics.
+- **Trust and freshness layer:** per-fact provenance, source agreement, correction history and clear fresh/delayed/stale/conflicted labels.
+- **Scenario studio:** compare “confirmed lineup vs uncertain lineup,” “player unavailable,” toss/venue/weather scenarios, or alternate tournament outcomes. Clearly mark scenarios as conditional simulations, not observed facts.
+- **Full-match digital replay:** scrub through the match timeline and see how the state and forecast changed at each version; retain what was known at the time.
+- **Player participation-aware forecasts:** first estimate probability of starting/playing and expected minutes/overs, then provide conditional and unconditional distributions for player outcomes. Explain role and sample-size uncertainty.
+- **Tournament journey simulator:** run reproducible Monte Carlo season paths for title, qualification, playoff and relegation outcomes, with assumptions and draw/source lineage.
+- **Personalized multi-sport analyst:** cross-sport watchlists and user-controlled alerts with quiet hours, threshold controls, local language, low-bandwidth mode and accessibility.
+- **Model council with a calibrated meta-model:** show independent model opinions and disagreement; combine only after out-of-sample calibration proves that the ensemble adds value. More LLM votes do not constitute more evidence.
+- **Coverage-quality map:** show which competitions have live, historical, lineup, player and event-level coverage and report source gaps before users rely on a forecast.
+- **Counterfactual impact analysis:** estimate team/player impact under explicit, supported scenarios and ranges; never claim causal certainty from observational data.
+
+## 33.3 Multi-agent research and prediction workflow
+
+Use agents as bounded workers orchestrated by a deterministic workflow, not as a swarm with unrestricted write access.
+
+~~~text
+Provider feeds + approved news sources + historical archive
+  -> feed/coverage monitor
+  -> source discovery and retrieval agents (parallel, cited)
+  -> claim extraction agent (structured claims only)
+  -> deterministic identity/time/schema checks
+  -> conflict and source-quality resolver (quarantine disagreement)
+  -> as-of evidence and sports-state snapshot
+  -> historical context/feature jobs
+  -> team forecast model + player participation/outcome models
+  -> calibrated ensemble/gating service
+  -> explanation agent (narrates returned outputs, cannot change them)
+  -> immutable forecast ledger -> APIs, live views and alerts
+  -> verified result -> evaluation, drift checks, candidate training
+~~~
+
+Agent roles and boundaries:
+- **Coverage/feed agent:** detect missing fixtures, stale cursors, provider outages and source corrections; it may create operational alerts, not fabricate or repair scores.
+- **Research agents:** search only approved/licensed sources for team/player availability, lineup, weather and context; return source URL, publisher, published/observed times and evidence spans.
+- **Extraction agents:** map claims to typed sport/competition/player entities; uncertain identity or conflicting claims are quarantined.
+- **Historical analyst:** query the curated as-of dataset and propose trend summaries/features. Numerical features are recomputed by deterministic feature code; free-form agent claims do not enter training.
+- **Forecast orchestrator:** select sport/competition model versions, data cutoffs and horizons; call calibrated team and player models and persist one joined, reproducible result.
+- **Explanation agent:** explain already-computed model factors and changes with citations; it cannot alter scores, facts, model weights or probabilities.
+- **Evaluation/training jobs:** deterministic pipelines score settled outcomes and train challengers. A human-approved, auditable policy controls any champion promotion.
+
+Never invoke a large language model once per raw delivery/event. Trigger bounded deterministic updates on material state changes, batch research, cache reusable retrieval, enforce per-match concurrency and token/time budgets, and fail closed to the last valid state when agent output is late or invalid.
+
+## 33.4 Forecast surface and time horizons
+
+Predictions are separate by sport, competition, target and horizon:
+- **Team/match:** pre-match outcome probabilities; expected score/run/goal distribution; live outcome and remaining-score distributions; match-level team performance ranges.
+- **Player:** probability of participating/starting; conditional minutes/overs; outcome distributions such as runs, wickets, goals, assists or shots where licensed data and sample size support them.
+- **Competition/season:** simulation-based standings, title/qualification/playoff/relegation probabilities, refreshed as verified results and fixtures change.
+- **Timeline:** named forecast cutoffs (for example T-24h, lineup confirmation, start, material live event, periodic live interval, final). Persist every published version and show the exact as-of timestamp.
+
+A model outputs calibrated distributions for its supported target. The API must not turn one point estimate into false precision. For low coverage, unseen competition rules, uncertain lineups or stale live state, return “not enough reliable data” with a reason.
+
+# 34. Design and infrastructure decision register
+
+| Decision | Chosen direction | Why | Trade-off / what remains open |
+|---|---|---|---|
+| User scale meaning | Treat one billion as registered-account ambition; size DAU, peak concurrency and request/fanout rates independently | Prevents misleading capacity promises | Owner must approve actual workload scenarios |
+| Scale-up vs scale-out | Scale vertically first for a measured bottleneck and operational simplicity; use horizontal replicas/cells for sustained throughput and fault isolation | Vertical scaling is efficient early, horizontal scaling provides ceiling/fault-domain growth | Large stateful databases still require partitioning/replicas and tested failover |
+| Deployment unit | Bounded regional cells with per-match single-writer ownership | Limits blast radius and preserves match ordering | Adds routing/fencing complexity; multi-region comes after single-region evidence |
+| Sport/competition boundary | Shared platform contracts plus sport plugins and a configurable competition/season registry | Supports many tournaments without mixing sport-specific event meaning | Every new sport needs licensed data, schemas, tests, models and evaluation |
+| Ingestion semantics | Durable receipt, at-least-once delivery, idempotent effects, immutable raw/event records and explicit correction revisions | Provider retries/corrections make exactly-once delivery an unsafe assumption | Requires replay, dedupe storage and operator tooling |
+| Online read model | CQRS projections and short-lived/versioned caches for hot live reads | Avoids expensive history joins and database read contention | Eventual consistency is visible; freshness/version must accompany response |
+| Realtime transport | Snapshot plus SSE/WebSocket subscription and cursor recovery; REST for query/control | Efficiently fans out updates while allowing reconnect correctness | Stream gateways and per-connection quotas add operational work |
+| Storage | Relational system for transactions/registry; durable log for event replay; object storage for raw history; analytical store for training | Fits transactional, replay, archival and analytical access patterns separately | Broker, DB and warehouse vendors remain benchmark/contract decisions |
+| Agent autonomy | Agents gather/structure/evidence/explain; deterministic code and approved ML models own facts, features and probabilities | Keeps outputs reproducible and prevents LLM hallucinations from changing results | Reduces apparent agent freedom; evidence review and model governance remain necessary |
+| Forecast compute | Sport-specific calibrated probabilistic models; agents never vote numeric probabilities directly | Sport rules/targets differ and numerical validity needs scored evaluation | Per-sport data/model investment; no universal model shortcut |
+| External data | Provider-neutral adapters with explicit source, licensing, latency, correction and coverage contracts | Avoids vendor lock-in and false assumptions of complete coverage | Multi-provider reconciliation costs money and operational effort |
+| Observability | Trace request-to-event-to-projection-to-forecast lineage; alert on lag, staleness, correction and quality | Traditional API uptime misses data correctness failures | High-cardinality telemetry needs sampling and cost controls |
