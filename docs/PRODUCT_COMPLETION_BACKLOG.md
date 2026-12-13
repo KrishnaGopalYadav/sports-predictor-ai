@@ -9,11 +9,11 @@ This document is the implementation source of truth for the private research pro
 | Match calendar | Match table and provider historical imports exist; calendar API now lists persisted records | Automated future fixture discovery/sync, competition filters, coverage/freshness monitoring, UI calendar |
 | Live match ingestion | Generic MatchEvent storage and live status enum exist | Provider adapters, polling/webhooks, idempotent event ingestion, reconciliation, live-state projections |
 | In-play predictions | No verified live prediction engine | Sport-specific state-aware models, probability snapshots after material events, calibration and latency monitoring |
-| RAG | Evidence records with review, conflict detection and as-of filtering exist | Document/news corpus, chunking, embeddings/index, hybrid retrieval, grounded context assembly, citations and evaluation |
+| RAG | Document ingestion/chunking, optional Ollama embeddings, lexical fallback, cited as-of retrieval/answers, and admin-approved RSS/Atom excerpt crawling exist | Source inventory and rights review by market/sport/tournament, licensed search/provider connectors, canonical entity resolution, scaled vector/lexical index, retrieval/citation/freshness/abstention evaluation |
 | Match prediction | Elo/Poisson baselines exist | Trained, sport-specific models, leakage-safe walk-forward validation and calibration |
 | Player prediction | Poisson proxy exists | Historical player feature pipeline, role/lineup/minutes uncertainty and trained forecasts |
 | Learning | Post-match scoring and offline governance primitives exist | Automated ingestion/evaluation/training, champion/challenger execution, approval/promotion and rollback |
-| Research agent | Manual evidence submission and verification exist | Automated source discovery, source ranking, extraction, claim verification and expiry |
+| Research agent | Admin-governed feed registration and crawl jobs plus manual claim review exist | Broader approved source discovery, source ranking, multilingual extraction, structured claim verification/expiry, provider/entity reconciliation and coverage monitoring |
 | Background jobs | Not a complete production worker system | Scheduler, queue, retries, idempotency, dead-letter handling and operational visibility |
 | Product UI | Single-page research dashboard | Separate pages for fixtures, match centre, live centre, player profiles, RAG/research, model lab and data health |
 | Notifications | Software update metadata only | Match alerts, lineup changes, live probability movement and post-match reports |
