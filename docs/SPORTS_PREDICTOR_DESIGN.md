@@ -1334,3 +1334,10 @@ A model outputs calibrated distributions for its supported target. The API must 
 | Forecast compute | Sport-specific calibrated probabilistic models; agents never vote numeric probabilities directly | Sport rules/targets differ and numerical validity needs scored evaluation | Per-sport data/model investment; no universal model shortcut |
 | External data | Provider-neutral adapters with explicit source, licensing, latency, correction and coverage contracts | Avoids vendor lock-in and false assumptions of complete coverage | Multi-provider reconciliation costs money and operational effort |
 | Observability | Trace request-to-event-to-projection-to-forecast lineage; alert on lag, staleness, correction and quality | Traditional API uptime misses data correctness failures | High-cardinality telemetry needs sampling and cost controls |
+
+
+# 12. Global market benchmark and feature scope
+
+The dated country and platform scan, feature-to-roadmap mapping, product differentiators, rights gates, and source links are maintained in [`docs/COMPETITIVE_LANDSCAPE_AND_FEATURE_CATALOG_2026-12-13.md`](COMPETITIVE_LANDSCAPE_AND_FEATURE_CATALOG_2026-12-13.md). It compares representative services across 28+ markets, including global score networks, official federations/leagues, local publishers, broadcasters, and data/prediction vendors. This is a sourced representative scan, not a claim of exhaustive review of every service in every country.
+
+The comparison informs the product design: competition discovery and local coverage; authoritative live state and event timelines; team/player context; calibrated team and player forecasts across pre-match/live/tournament horizons; granular preferences and spoiler-safe alerts; localization; and visible provenance, freshness, uncertainty and forecast history. Rights-bound streaming/audio/highlights, proprietary tracking, paid datasets, and wagering remain gated. Candidate differentiators and rollout order are in the catalog. These capabilities are product scope and roadmap; this documentation does not mean they are already implemented.
