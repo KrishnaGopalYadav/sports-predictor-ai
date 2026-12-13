@@ -1144,3 +1144,95 @@ If R2 does not outperform R1, that is still a successful research result: we hav
 The 2–3 month local period is therefore not just a beta test. It is a controlled **model-observation laboratory**.
 
 The application, data pipeline, research agent and ML pipeline should all be instrumented from day one so that every prediction becomes an experiment and every completed match becomes new evidence.
+
+# 31. Global scale and high-load architecture (target state)
+
+This is the long-term direction, not a claim that the current FastAPI/PostgreSQL/local-worker implementation can serve billion-user traffic. Treat one billion as a goal for registered accounts. Registered accounts, monthly active users, peak concurrent users, and peak request/event rates are separate capacity variables. Approve workload scenarios and provider contracts before sizing infrastructure. Do not equate one billion accounts with one billion simultaneous sessions.
+
+## 31.1 Quality goals
+
+Measure freshness, correctness, availability and prediction quality separately. A fast response based on stale or corrected-away data is a failure.
+
+Proposed objectives to validate with providers and load tests:
+- Match read APIs: 99.95% monthly availability, p95 below 250 ms and p99 below 750 ms at an approved regional workload.
+- Live state: publish a valid provider update to subscribed clients within 2 seconds p95 / 5 seconds p99 of our edge receipt, while meeting the provider's own delivery SLA.
+- Freshness: every response includes source observed/received times, state as-of time, source identity and a freshness status. Sport-specific stale thresholds suppress or clearly mark live probabilities.
+- Correctness: no silent event loss, duplicate application, time-travel feature leakage or untraceable model/data version. Corrections remain auditable.
+- Prediction quality: evaluate each sport and prediction type with prospective, time-aware metrics. Availability does not imply predictive accuracy.
+
+These are proposed objectives, not current guarantees. “Real time” can only be measured from provider publication/receipt and our processing; our service cannot make an upstream feed timely or ground truth infallible.
+
+## 31.2 Target topology
+
+~~~text
+Clients (web / iOS / Android / desktop)
+  -> Anycast CDN / WAF / DDoS controls
+  -> global API gateway (auth, quotas, routing)
+  -> regional application cells
+       -> cached match/read APIs -> regional read models
+       -> user APIs             -> user/account stores
+       -> live gateway          -> regional WebSocket/SSE fanout
+                                      ^
+Provider feeds -> isolated adapters -> durable event log
+                                      -> validation, ordering, dedupe, correction
+                                      -> canonical event store + match-state projector
+                                      -> prediction workers -> versioned snapshots
+Historical bulk -> object storage -> warehouse/lakehouse -> offline features/training
+                                      -> model registry/approval -> regional serving
+~~~
+
+Separate the control plane (identity, configuration, sport/provider registry, model approvals) from the data plane (fixtures, events, live state, predictions). Isolate feed ingestion, feature processing, model training, notifications, inference and client fanout so one workload cannot exhaust the others.
+
+## 31.3 Regional cells and data ownership
+
+Scale by cells: each cell has bounded API pools, event-processing capacity, regional caches/read models and explicit data ownership. Route a match to a home region/partition using competition or match identity; keep ordering for that match within one logical partition. Read replicas and edge caches serve global reads. A control plane assigns ownership and records routing epochs so failover cannot create two writers.
+
+Use single-writer ownership per match partition with durable replication and idempotent consumers. Avoid synchronous cross-region writes on the hot path. On regional failover, advance an ownership epoch after fencing the old writer; allow reads to be briefly stale but expose their as-of time. Account writes may have different consistency needs.
+
+Cells grow independently and limit incidents. Do not adopt active-active writes to the same match state until conflict, ordering, failover and correction semantics are proven.
+
+## 31.4 Data and serving planes
+
+- Keep relational transactions for bounded records and registries initially. At scale, partition/shard by stable sport/competition/match or account keys only after measured thresholds.
+- Store raw provider payloads and long-retention event history in immutable, encrypted object storage. A durable streaming log supports replay; materialized state/read models serve hot queries.
+- Use CQRS for high-volume reads: event writes update versioned match projections; APIs read denormalized projections rather than joining full histories.
+- Cache fixtures, public match metadata and latest prediction snapshots regionally. Use short TTLs or event-driven invalidation, include version/freshness metadata, and never serve a cached live probability past its stale threshold.
+- Keep user-specific history behind authorization; never share public cache keys with personalized responses.
+- Separate offline feature/training pipelines from live inference. Serve immutable, signed/versioned model artifacts; use regional inference pools, bounded concurrency and deterministic fallbacks/abstention.
+
+Adopt Kafka/Pulsar or a managed equivalent, Redis-compatible caching, object storage and a warehouse only when measured throughput, retention, replay or latency justify them. These are target patterns, not current dependencies or prerequisites for private validation.
+
+## 31.5 Realtime client delivery
+
+Clients bootstrap from an authoritative snapshot with a version, then subscribe after that version. Updates carry match ID, partition sequence, source event time, state version, prediction version and freshness. Clients discard older versions, detect gaps, and fetch a new snapshot after reconnect. Bound per-client queues; coalesce replaceable state updates while preserving material score/correction events. Use polling for recovery, not as the primary large-scale fanout mechanism.
+
+Push notifications are best-effort and separate from live state. They are never the record of truth.
+
+## 31.6 Accuracy, corrections and lineage
+
+Every fact and prediction distinguishes:
+- valid/event time: when the event happened or fact was true;
+- publication/observation time: when the provider/source made it available;
+- received/processing time: when our system observed and accepted it.
+
+Retain provider/source identity, source event ID, revision, raw payload hash, schema version, validation result and correction lineage. Resolve conflicts by documented source policy; quarantine unresolved material conflicts. Corrections append a revision and recompute affected projections/predictions without rewriting the historical “what was known at prediction time” snapshot. Train/evaluate against the as-of view available at each forecast time.
+
+If feeds disagree, are delayed, malformed or stale, return a degraded/unknown state with a reason and source timestamps. Never silently blend conflicting scores or label an unverified inference as official.
+
+## 31.7 Security and operations
+
+Use OIDC/OAuth2, short-lived tokens, workload identity, least privilege, per-account/provider quotas, abuse controls, encryption, key rotation and auditable access. Separate personal data from sports event data. Define retention, deletion, residency and provider licensing controls before launch.
+
+Instrument latency, event lag, stale-response rate, correction rate, dropped/duplicate events, queue age, prediction generation, model version, cache hit ratio, saturation, recovery time and cost per active user by region/cell/sport/provider. Provide replay, dead-letter inspection, provider circuit breakers, backpressure, graceful degradation, tested backups and region/cell failover. Assign on-call ownership and incident runbooks before public scale.
+
+## 31.8 Capacity engineering and growth gates
+
+Publish workload scenarios for registered users, DAU/MAU, peak concurrent connections, read QPS, write/event rate, fanout recipients per match, payload sizes, retention, regions and provider quotas. Load-test hot matches and correlated spikes, not just uniform traffic. Measure p50/p95/p99 latency, error rate, queue lag, recovery and cost at each tier.
+
+Scale in stages: local validation; production-like single-region pilot; multi-cell regional deployment; multi-region failover; large-scale fanout/capacity exercises. Add partitioning, caches, replicas, streaming and regional expansion behind measured migration and rollback plans. A billion-account goal is an architecture direction; capacity is accepted only for a measured workload envelope.
+
+# 32. Scale readiness and release boundary
+
+The immediate objective remains private real-world validation for 2–3 months. Do not build a multi-region billion-user stack before prediction and data quality are measurable. Preserve immutable provenance, event contracts, freshness semantics, idempotency, load isolation and versioned snapshots so scaling does not change prediction meaning.
+
+Before public release, pass the existing data, prediction, live, learning, product, platform, security/reliability and private-observation gates in the product backlog. Before claiming high-load readiness, also approve workload scenarios, provider SLAs/licensing, SLOs, load/soak results, regional failover, cost envelope and operational ownership.
