@@ -7,7 +7,7 @@ from app.database import get_db
 from app.sports.evidence import ingest_evidence, verify_evidence, evidence_as_of, evidence_review_queue, resolve_conflicted_evidence
 from app.models import Match, MatchStatus, Sport, Team, Competition, Prediction, Player
 from app.sports.models import CricketInnings, CricketBattingPerformance, CricketBowlingPerformance, FootballMatchStat, FootballPlayerMatchStat
-from app.sports.platform_models import ProviderSync, LiveEvent, LiveMatchState, LivePredictionSnapshot, LivePredictionEvaluation, ResearchDocument, ResearchChunk, BackgroundJob, UserNotification
+from app.sports.platform_models import ProviderSync, LiveEvent, LiveMatchState, LivePredictionSnapshot, LivePredictionEvaluation, ResearchDocument, ResearchChunk, ResearchDocumentEntity, ResearchSource, BackgroundJob, UserNotification
 from app.ml.live_evaluation import evaluate_live_predictions
 from app.api.auth_routes import require_admin
 from app.user_models import User
@@ -449,6 +449,111 @@ def _embed(text):
 def _tokens(text): return re.findall(r"[a-z0-9]{2,}",text.lower())
 
 
+def _research_source_view(row: ResearchSource) -> dict:
+    return {"id":row.id,"source_name":row.source_name,"feed_url":row.feed_url,"hostname":row.hostname,
+        "sport_scope":row.sport_scope,"competition_key":row.competition_key,"season_key":row.season_key,
+        "language":row.language,"entities":json.loads(row.entities_json or "[]"),"terms_url":row.terms_url,
+        "license_status":row.license_status,"reuse_policy":row.reuse_policy,
+        "reviewed_by":row.reviewed_by,"reviewed_at":row.reviewed_at,
+        "crawl_interval_seconds":row.crawl_interval_seconds,"enabled":row.enabled,
+        "next_crawl_at":row.next_crawl_at,"last_crawled_at":row.last_crawled_at,
+        "last_http_status":row.last_http_status,"last_error":row.last_error}
+
+
+@router.post("/research/sources")
+def register_research_source(payload:dict,db:Session=Depends(get_db),admin:User=Depends(require_admin)):
+    from app.ingestion.research_crawler import validate_feed_url
+    name=str(payload.get("source_name","")).strip()
+    feed_url=str(payload.get("feed_url","")).strip()
+    sport_scope=str(payload.get("sport_scope","all")).strip().lower()
+    if not name or len(name)>200: raise HTTPException(422,detail="source_name is required and must be at most 200 characters")
+    if not feed_url or len(feed_url)>2000: raise HTTPException(422,detail="feed_url is required and must be at most 2000 characters")
+    if sport_scope!="all" and not re.fullmatch(r"[a-z][a-z0-9_-]{0,29}",sport_scope):
+        raise HTTPException(422,detail="sport_scope must be all or a sport slug")
+    try: parsed=validate_feed_url(feed_url)
+    except (ValueError,OSError) as exc: raise HTTPException(422,detail=str(exc))
+    if db.query(ResearchSource).filter_by(feed_url=feed_url).first(): raise HTTPException(409,detail="feed_url is already registered")
+    license_status=str(payload.get("license_status","pending")).strip().lower()
+    if license_status not in {"pending","approved","blocked"}: raise HTTPException(422,detail="invalid license_status")
+    interval=int(payload.get("crawl_interval_seconds",3600))
+    if not 300<=interval<=604800: raise HTTPException(422,detail="crawl_interval_seconds must be between 300 and 604800")
+    entities=payload.get("entities",[])
+    if not isinstance(entities,list) or len(entities)>100: raise HTTPException(422,detail="entities must be an array with at most 100 items")
+    normalized=[]
+    for entity in entities:
+        if not isinstance(entity,dict): raise HTTPException(422,detail="each entity requires entity_type and entity_key")
+        entity_type=str(entity.get("entity_type","")).strip().lower(); entity_key=str(entity.get("entity_key","")).strip()
+        if not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}",entity_type) or not entity_key or len(entity_key)>240:
+            raise HTTPException(422,detail="invalid entity_type or entity_key")
+        normalized.append({"entity_type":entity_type,"entity_key":entity_key})
+    terms_url=str(payload.get("terms_url") or "").strip() or None
+    if terms_url:
+        try: validate_feed_url(terms_url)
+        except (ValueError,OSError) as exc: raise HTTPException(422,detail=f"invalid terms_url: {exc}")
+    language=str(payload.get("language") or "").strip().lower() or None
+    if language and not re.fullmatch(r"[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})?",language): raise HTTPException(422,detail="invalid language tag")
+    competition_key=str(payload.get("competition_key") or "").strip() or None
+    season_key=str(payload.get("season_key") or "").strip() or None
+    if competition_key and len(competition_key)>200: raise HTTPException(422,detail="competition_key is too long")
+    if season_key and len(season_key)>100: raise HTTPException(422,detail="season_key is too long")
+    reuse_policy=str(payload.get("reuse_policy","metadata_only")).strip().lower()
+    if reuse_policy!="metadata_only": raise HTTPException(422,detail="the crawler currently stores feed excerpts only; reuse_policy must be metadata_only")
+    if license_status=="approved" and not terms_url: raise HTTPException(422,detail="terms_url must be recorded before approving a source")
+    now=datetime.now(timezone.utc)
+    row=ResearchSource(source_name=name,feed_url=feed_url,hostname=parsed.hostname.lower().rstrip("."),
+        sport_scope=sport_scope,competition_key=competition_key,season_key=season_key,language=language,
+        entities_json=json.dumps(normalized,sort_keys=True),terms_url=terms_url,license_status=license_status,
+        reviewed_by=str(admin.email)[:120] if license_status=="approved" else None,
+        reviewed_at=now if license_status=="approved" else None,
+        reuse_policy=reuse_policy,crawl_interval_seconds=interval,enabled=True,created_at=now)
+    db.add(row); db.commit(); db.refresh(row)
+    return _research_source_view(row)
+
+
+@router.get("/research/sources")
+def list_research_sources(db:Session=Depends(get_db),admin:User=Depends(require_admin)):
+    rows=db.query(ResearchSource).order_by(ResearchSource.source_name,ResearchSource.id).limit(1000).all()
+    return {"count":len(rows),"sources":[_research_source_view(row) for row in rows]}
+
+
+@router.post("/research/sources/{source_id}/review")
+def review_research_source(source_id:int,payload:dict,db:Session=Depends(get_db),admin:User=Depends(require_admin)):
+    row=db.get(ResearchSource,source_id)
+    if row is None: raise HTTPException(404,detail="research source not found")
+    status=str(payload.get("license_status",row.license_status)).strip().lower()
+    if status not in {"pending","approved","blocked"}: raise HTTPException(422,detail="license_status must be pending, approved or blocked")
+    if "enabled" in payload and not isinstance(payload["enabled"],bool): raise HTTPException(422,detail="enabled must be boolean")
+    if status=="approved" and not row.terms_url:
+        raise HTTPException(422,detail="terms_url must be recorded before approving a source")
+    row.license_status=status
+    row.reviewed_by=str(admin.email)[:120]
+    row.reviewed_at=datetime.now(timezone.utc)
+    if "enabled" in payload: row.enabled=payload["enabled"]
+    if status!="approved": row.enabled=False
+    db.commit(); db.refresh(row)
+    return _research_source_view(row)
+
+
+@router.post("/research/sources/{source_id}/crawl")
+def enqueue_research_source_crawl(source_id:int,db:Session=Depends(get_db),admin:User=Depends(require_admin)):
+    row=db.get(ResearchSource,source_id)
+    if row is None: raise HTTPException(404,detail="research source not found")
+    if not row.enabled: raise HTTPException(409,detail="research source is disabled")
+    if row.license_status!="approved": raise HTTPException(409,detail="source terms/license must be approved before crawl")
+    next_at=row.next_crawl_at
+    if next_at and next_at.tzinfo is None: next_at=next_at.replace(tzinfo=timezone.utc)
+    if next_at and next_at>datetime.now(timezone.utc): raise HTTPException(409,detail="research source is not due to crawl yet")
+    payload=json.dumps({"source_id":row.id},sort_keys=True)
+    active=db.query(BackgroundJob).filter(BackgroundJob.job_type=="research_source_crawl",
+        BackgroundJob.payload==payload,BackgroundJob.status.in_(["queued","running"])).first()
+    if active: return {"job_id":active.id,"status":active.status,"duplicate":True}
+    now=datetime.now(timezone.utc)
+    job=BackgroundJob(job_type="research_source_crawl",payload=payload,status="queued",attempts=0,
+        available_at=now,created_at=now)
+    db.add(job); db.commit(); db.refresh(job)
+    return {"job_id":job.id,"status":"queued","duplicate":False}
+
+
 @router.post("/matches/{match_id}/evidence")
 def create_match_evidence(match_id: int, payload: dict, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
     data = dict(payload)
@@ -519,24 +624,51 @@ def list_match_evidence(match_id: int, as_of: str | None = None, db: Session = D
 @router.post("/research/documents")
 def add_research_document(payload:dict,db:Session=Depends(get_db), admin: User = Depends(require_admin)):
     sport,title,source,content=payload.get("sport"),str(payload.get("title","")).strip(),str(payload.get("source_name","")).strip(),str(payload.get("content","")).strip()
-    if sport not in ("cricket","football") or not title or not source or len(content)<40:
-        raise HTTPException(422,detail="sport, title, source_name and content (>=40 chars) required")
+    if not isinstance(sport,str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,29}",sport) or not title or not source or len(content)<40:
+        raise HTTPException(422,detail="sport slug, title, source_name and content (>=40 chars) required")
+    if len(content)>100_000: raise HTTPException(413,detail="research content exceeds the 100000 character limit")
     published=_dt(payload.get("published_at"),"published_at",False); match_id=payload.get("match_id")
     if match_id is not None and db.get(Match,int(match_id)) is None: raise HTTPException(404,detail="match not found")
     metadata=payload.get("metadata") if isinstance(payload.get("metadata"),dict) else {}
+    competition_key=str(payload.get("competition_key") or "").strip() or None
+    season_key=str(payload.get("season_key") or "").strip() or None
+    language=str(payload.get("language") or "").strip().lower() or None
+    if competition_key and len(competition_key)>200: raise HTTPException(422,detail="competition_key is too long")
+    if season_key and len(season_key)>100: raise HTTPException(422,detail="season_key is too long")
+    if language and not re.fullmatch(r"[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})?",language): raise HTTPException(422,detail="language must be a BCP-47-like tag")
+    license_status=str(payload.get("license_status","unknown")).strip().lower()
+    reuse_policy=str(payload.get("reuse_policy","metadata_only")).strip().lower()
+    if license_status not in {"unknown","pending","approved","blocked"}: raise HTTPException(422,detail="invalid license_status")
+    if reuse_policy not in {"metadata_only","licensed_full_text","public_domain"}: raise HTTPException(422,detail="invalid reuse_policy")
+    entities=payload.get("entities",[])
+    if not isinstance(entities,list) or len(entities)>100: raise HTTPException(422,detail="entities must be an array with at most 100 items")
+    normalized_entities=[]
+    for entity in entities:
+        if not isinstance(entity,dict): raise HTTPException(422,detail="each entity must contain entity_type and entity_key")
+        entity_type=str(entity.get("entity_type","")).strip().lower()
+        entity_key=str(entity.get("entity_key","")).strip()
+        if not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}",entity_type) or not entity_key or len(entity_key)>240:
+            raise HTTPException(422,detail="entity_type or entity_key is invalid")
+        normalized_entities.append({"entity_type":entity_type,"entity_key":entity_key})
     structured=payload.get("structured_evidence") or metadata.get("structured_evidence") or []
     if not isinstance(structured,list): raise HTTPException(422,detail="structured_evidence must be an array")
     if structured and match_id is None: raise HTTPException(422,detail="structured_evidence requires match_id")
     if any(not isinstance(item,dict) or not isinstance(item.get("value"),dict) for item in structured):
         raise HTTPException(422,detail="each structured evidence item must be an object with an object value")
     evidence_digest=json.dumps(structured,sort_keys=True,separators=(",",":"),default=str)
-    digest=hashlib.sha256((sport+"|"+source+"|"+(payload.get("source_url") or "")+"|"+content+"|"+evidence_digest).encode()).hexdigest()
+    scope_digest=json.dumps({"competition_key":competition_key,"season_key":season_key,"language":language,
+        "entities":normalized_entities,"license_status":license_status,"reuse_policy":reuse_policy},sort_keys=True,separators=(",",":"))
+    digest=hashlib.sha256((sport+"|"+source+"|"+(payload.get("source_url") or "")+"|"+content+"|"+evidence_digest+"|"+scope_digest).encode()).hexdigest()
     existing=db.query(ResearchDocument).filter_by(content_hash=digest).first()
     if existing: return {"document_id":existing.id,"duplicate":True,"chunks":0,"structured_evidence_created":0}
     now=datetime.now(timezone.utc)
     doc=ResearchDocument(sport=sport,match_id=match_id,title=title,source_name=source,source_url=payload.get("source_url"),
-        published_at=published,fetched_at=now,content_hash=digest,metadata_json=json.dumps(metadata))
+        published_at=published,fetched_at=now,content_hash=digest,metadata_json=json.dumps(metadata),
+        competition_key=competition_key,season_key=season_key,language=language,
+        license_status=license_status,reuse_policy=reuse_policy)
     db.add(doc); db.flush(); parts=_chunks(content); embedded=0
+    for entity in normalized_entities:
+        db.add(ResearchDocumentEntity(document_id=doc.id,entity_type=entity["entity_type"],entity_key=entity["entity_key"]))
     for i,part in enumerate(parts):
         vector=_embed(part); embedded+=int(vector is not None)
         db.add(ResearchChunk(document_id=doc.id,chunk_index=i,content=part,embedding_json=json.dumps(vector) if vector else None,created_at=now))
@@ -558,16 +690,29 @@ def add_research_document(payload:dict,db:Session=Depends(get_db), admin: User =
     return {"document_id":doc.id,"chunks":len(parts),"embedded_chunks":embedded,
         "structured_evidence_created":len(evidence_records),"structured_evidence":evidence_records,
         "retrieval_mode":"vector" if embedded==len(parts) and parts else "lexical_fallback",
-        "note":"Local Ollama embeddings are optional. This endpoint ingests supplied text; it is not a web crawler. Structured evidence remains pending until independently verified."}
+        "note":"Local Ollama embeddings are optional. Documents remain source-attributed and time-filtered; structured evidence remains pending until independently verified."}
 
 @router.post("/research/search")
 def search_research(payload:dict,db:Session=Depends(get_db)):
     query=str(payload.get("query","")).strip(); sport=payload.get("sport")
     if len(query)<2: raise HTTPException(422,detail="query must contain at least 2 characters")
-    if sport not in (None,"cricket","football"): raise HTTPException(422,detail="invalid sport")
+    if sport is not None and sport!="all" and (not isinstance(sport,str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,29}",sport)):
+        raise HTTPException(422,detail="sport must be all or a sport slug")
+    competition_key=str(payload.get("competition_key") or "").strip() or None
+    entity_type=str(payload.get("entity_type") or "").strip().lower() or None
+    entity_key=str(payload.get("entity_key") or "").strip() or None
+    if entity_type and not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}",entity_type): raise HTTPException(422,detail="invalid entity_type")
+    if entity_key and len(entity_key)>240: raise HTTPException(422,detail="entity_key is too long")
     cutoff=_dt(payload.get("as_of"),"as_of",False) or datetime.now(timezone.utc); qvec=_embed(query)
-    rows=db.query(ResearchChunk,ResearchDocument).join(ResearchDocument,ResearchChunk.document_id==ResearchDocument.id).filter(ResearchDocument.fetched_at<=cutoff)
-    if sport: rows=rows.filter(ResearchDocument.sport==sport)
+    rows=db.query(ResearchChunk,ResearchDocument).join(ResearchDocument,ResearchChunk.document_id==ResearchDocument.id).filter(
+        ResearchDocument.fetched_at<=cutoff,ResearchDocument.license_status!="blocked")
+    if sport and sport!="all": rows=rows.filter(ResearchDocument.sport.in_([sport,"all"]))
+    if competition_key: rows=rows.filter(ResearchDocument.competition_key==competition_key)
+    if entity_type or entity_key:
+        entity_query=db.query(ResearchDocumentEntity.document_id)
+        if entity_type: entity_query=entity_query.filter(ResearchDocumentEntity.entity_type==entity_type)
+        if entity_key: entity_query=entity_query.filter(ResearchDocumentEntity.entity_key==entity_key)
+        rows=rows.filter(ResearchDocument.id.in_(entity_query))
     scored=[]; qwords=set(_tokens(query))
     for chunk,doc in rows.limit(3000).all():
         published=doc.published_at
@@ -584,9 +729,13 @@ def search_research(payload:dict,db:Session=Depends(get_db)):
         if score>0: scored.append((score,chunk,doc,mode))
     scored.sort(key=lambda x:x[0],reverse=True)
     result=[{"score":round(s,4),"chunk_id":c.id,"document_id":d.id,"title":d.title,"source_name":d.source_name,
-        "source_url":d.source_url,"published_at":d.published_at,"fetched_at":d.fetched_at,"content":c.content,"retrieval_mode":m}
+        "source_url":d.source_url,"published_at":d.published_at,"fetched_at":d.fetched_at,"content":c.content,
+        "sport":d.sport,"competition_key":d.competition_key,"season_key":d.season_key,"language":d.language,
+        "license_status":d.license_status,"reuse_policy":d.reuse_policy,"retrieval_mode":m}
         for s,c,d,m in scored[:max(1,min(int(payload.get("limit",8)),30))]]
-    return {"query":query,"as_of":cutoff,"results":result,"retrieval_mode":"vector" if qvec is not None else "lexical_fallback"}
+    return {"query":query,"as_of":cutoff,"sport":sport or "all","competition_key":competition_key,
+        "entity_type":entity_type,"entity_key":entity_key,"results":result,
+        "retrieval_mode":"vector" if qvec is not None else "lexical_fallback"}
 
 
 @router.post("/research/answer")
@@ -599,7 +748,9 @@ def answer_research(payload:dict,db:Session=Depends(get_db)):
     if not chat_url:
         return {"status":"retrieval_only_configure_local_chat_model","answer":None,
             "retrieved_context":retrieved["results"],"citations":[
-                {"document_id":r["document_id"],"title":r["title"],"source_name":r["source_name"],"source_url":r["source_url"]}
+                {"document_id":r["document_id"],"title":r["title"],"source_name":r["source_name"],"source_url":r["source_url"],
+                 "sport":r["sport"],"competition_key":r["competition_key"],"season_key":r["season_key"],
+                 "language":r["language"],"license_status":r["license_status"],"reuse_policy":r["reuse_policy"]}
                 for r in retrieved["results"]],"as_of":retrieved["as_of"]}
     model=os.getenv("OLLAMA_CHAT_MODEL","qwen2.5:3b")
     context="\n\n".join(
@@ -621,13 +772,15 @@ def answer_research(payload:dict,db:Session=Depends(get_db)):
         raise HTTPException(503,detail=f"local RAG generation unavailable: {str(exc)[:300]}")
     return {"status":"grounded_answer","answer":answer,"model":model,"as_of":retrieved["as_of"],
         "citations":[{"marker":f"[S{i+1}]","document_id":r["document_id"],"title":r["title"],
-            "source_name":r["source_name"],"source_url":r["source_url"],"published_at":r["published_at"]}
+            "source_name":r["source_name"],"source_url":r["source_url"],"published_at":r["published_at"],
+            "sport":r["sport"],"competition_key":r["competition_key"],"season_key":r["season_key"],
+            "language":r["language"],"license_status":r["license_status"],"reuse_policy":r["reuse_policy"]}
             for i,r in enumerate(retrieved["results"])]}
 
 @router.post("/jobs")
 def enqueue_job(payload:dict,db:Session=Depends(get_db), admin: User = Depends(require_admin)):
     kind=str(payload.get("job_type","")).strip()
-    allowed={"fixture_sync","live_refresh","post_match_evaluation","model_training","research_ingestion","notification_dispatch"}
+    allowed={"fixture_sync","live_refresh","post_match_evaluation","model_training","research_ingestion","research_source_crawl","notification_dispatch"}
     if kind not in allowed: raise HTTPException(422,detail="unsupported job_type")
     now=datetime.now(timezone.utc); row=BackgroundJob(job_type=kind,payload=json.dumps(payload.get("payload",{})),status="queued",
         attempts=0,available_at=_dt(payload.get("available_at"),"available_at",False) or now,created_at=now)

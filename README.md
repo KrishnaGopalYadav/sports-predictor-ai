@@ -77,6 +77,7 @@ The product is being prepared for a shared web, Android, iPhone, iPad, macOS and
 - `docs/SPORTS_PREDICTOR_DESIGN.md` — complete product, architecture, R1/R2 and 2–3 month local validation plan.
 - `docs/DATA_INGESTION_AND_FEATURES.md` — source ingestion, event contracts, persistence and leakage-safe features.
 - `docs/COMPETITIVE_LANDSCAPE_AND_FEATURE_CATALOG_2026-12-13.md` — representative global market scan, sourced feature catalog, product differentiators and rollout order.
+- `docs/RAG_CRAWLER.md` — approved RSS/Atom ingestion, provenance/rights requirements, API flow, safeguards and remaining coverage work.
 
 ## Data philosophy
 
