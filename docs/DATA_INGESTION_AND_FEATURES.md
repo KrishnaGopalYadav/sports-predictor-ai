@@ -288,3 +288,8 @@ Start with vertical tuning and simple replicas while single-region traffic is sm
 | Competition onboarding | Registry/config plus sport-owned schema and rule adapters | Many tournaments can share a sport implementation without collapsing distinct rules | New sport still requires custom data/model/test work |
 | Vendor selection | Provider/broker/cloud vendor-neutral contracts; select vendor only after coverage, SLA, rights and cost evaluation | Avoid lock-in and unsupported assumptions | Adapter abstraction adds some upfront work; actual provider not yet selected |
 | Observability | OpenTelemetry-compatible traces/metrics/logs correlated by event, match and forecast IDs | Needed to find whether latency came from provider, queue, projection, model or fanout | High-cardinality data can be expensive; cardinality and retention must be bounded |
+
+
+# Global product capabilities reflected in the LLD
+
+The sourced market benchmark and feature catalog is in [`COMPETITIVE_LANDSCAPE_AND_FEATURE_CATALOG_2026-12-13.md`](COMPETITIVE_LANDSCAPE_AND_FEATURE_CATALOG_2026-12-13.md). The canonical data model should support sport/competition/season hierarchy, localized entity aliases, provider coverage metadata, user subscriptions/preferences, alert policies, and immutable forecast snapshots. Implement score/event correctness and forecast outputs as separate contracts. Each forecast identifies its sport, competition, horizon (pre-match, in-play, player, or tournament), as-of timestamp, model/data versions, calibration metadata, uncertainty, freshness, and citations/evidence lineage. Media, tracking, and betting features are gated by rights and regulatory review.
