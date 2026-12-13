@@ -118,3 +118,24 @@ Keep cloud, broker, cache, database-sharding, inference-runtime and region choic
 ## 10.3 Release gate
 
 High-load architecture does not relax the existing private validation gate. No public prediction service or accuracy claim should be approved until the 2–3 month real-world observation report, data coverage/freshness evidence, calibrated time-aware results, model governance, provider licensing, security/reliability review and rollback evidence are complete. Billion-account readiness requires separate measured capacity/failover evidence.
+
+# 11. Product benchmark, differentiators and design follow-up
+
+The HLD includes a dated representative market scan of global live-score apps, cricket specialists, data vendors and prediction-led products. The intended product scope adopts proven category expectations—multi-sport/tournament discovery, live score/timeline and stats, player/team profiles, alerts, explainable probability forecasts, score/player projections, tournament projections, forecast history and accuracy reporting—subject to provider rights and validation.
+
+Proposed differentiators are: immutable forecast audit ledger; provenance/freshness/conflict view; scenario studio; replayable match/forecast timeline; playing-time-aware player distributions; tournament path simulator; personalized multi-sport analyst; calibrated model council; coverage-quality map; and supported counterfactual impact analysis. These are proposals and require user research, data licensing, model feasibility and staged validation.
+
+## 11.1 Work required to turn the design into product
+
+1. Agree registered-user, DAU/MAU and peak-concurrency goals separately; provide launch/10x/target traffic assumptions and hot-event profile.
+2. Approve product audience and any betting/fantasy/market-data boundary. Decide which benchmark features are core, later, licensed/paid, or explicitly excluded.
+3. Inventory existing APIs/UI/data against the capability set; distinguish implemented, partially implemented, simulated and absent. Do not promote a scaffold as operational.
+4. Select source/provider coverage by sport and tournament; verify latency, correction, historical depth, player stats, lineups, licenses and redistribution terms.
+5. Implement sport/competition catalog, coverage status and provider/entity mappings; complete target-specific sport modules.
+6. Implement event/agent trust pipeline, explicit stale/conflict abstention, prediction ledgers, team/player/time-horizon outputs and tournament simulations as separately testable increments.
+7. Build user journeys for discovery, live centre, player/team profile, forecast/explanation, history/accuracy lab and research assistant; add personalization, localization and accessibility.
+8. Validate each feature against sample users and real feeds; benchmark output quality, freshness, latency, cost and load before expanding sport/competition scope.
+9. Load-test to approved workload bands and execute failure/recovery exercises. Revisit vendor and multi-region decisions only when measurements justify them.
+10. Complete private 2–3 month validation and the public-release gate already listed above.
+
+The market scan is a point-in-time snapshot checked 2026-12-13 and should be refreshed before product launch. Competitor feature descriptions are based on public pages and may change or be limited by region, competition, rights, or subscription.
