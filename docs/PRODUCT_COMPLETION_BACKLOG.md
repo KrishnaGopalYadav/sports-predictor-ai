@@ -139,3 +139,8 @@ Proposed differentiators are: immutable forecast audit ledger; provenance/freshn
 10. Complete private 2–3 month validation and the public-release gate already listed above.
 
 The market scan is a point-in-time snapshot checked 2026-12-13 and should be refreshed before product launch. Competitor feature descriptions are based on public pages and may change or be limited by region, competition, rights, or subscription.
+
+
+## Market benchmark and product feature decisions
+
+See [`COMPETITIVE_LANDSCAPE_AND_FEATURE_CATALOG_2026-12-13.md`](COMPETITIVE_LANDSCAPE_AND_FEATURE_CATALOG_2026-12-13.md) for a representative scan across 28+ countries/markets, citations, the consolidated feature catalog and brainstormed differentiators. Convert the catalog into implementation issues only after product prioritizes each capability and data/legal owners confirm source rights. The immediate private-validation scope remains narrow: reliable source coverage, event correction/replay, calibrated prediction ledger and the 2–3 month prospective observation. Product-wide score apps, user personalization, richer player forecasts, multi-sport expansion, media and scale work are subsequent phases with explicit gates.
