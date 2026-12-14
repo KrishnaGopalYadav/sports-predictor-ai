@@ -376,7 +376,8 @@ def ingest_archive(archive: Path, output: Path, load_db: bool = False) -> dict[s
                 if item["delivery_count"] == 0:
                     counts["matches_without_deliveries"] += 1
                 for key in coverage:
-                    value = str(item.get(key) or "unknown")
+                    source_key = "format" if key == "match_format" else key
+                    value = str(item.get(source_key) or "unknown")
                     coverage[key][value] = coverage[key].get(value, 0) + 1
                 if db is not None:
                     try:
