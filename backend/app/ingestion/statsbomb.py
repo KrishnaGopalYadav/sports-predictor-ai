@@ -88,7 +88,8 @@ def normalize_match(match: dict[str, Any], events: list[dict[str, Any]]) -> dict
         "result": "home" if home_goals > away_goals else "away" if away_goals > home_goals else "draw",
         "venue": (match.get("stadium") or {}).get("name"),
         "events_count": len(events), "players": players,
-        "home_xg": team_xg.get(home), "away_xg": team_xg.get(away),
+        "home_xg": team_xg.get(home, 0.0) if events else None,
+        "away_xg": team_xg.get(away, 0.0) if events else None,
         "raw_events": events,
     }
 
