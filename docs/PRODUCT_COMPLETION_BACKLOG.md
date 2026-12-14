@@ -6,14 +6,16 @@ This document is the implementation source of truth for the private research pro
 
 | Capability | Current state | Completion requirement |
 |---|---|---|
-| Cricket historical acquisition | Consolidated Cricsheet all-match ZIP adapter; normalized Test/ODI/T20/IT20/ODM/MDM, gender/team type, multi-day dates, super-overs, no-delivery matches, player registry identities and idempotent reconciliation | Run the full published archive against a verified database backup; reconcile source gaps/withheld matches and prove actual database coverage |
-| Data coverage diagnostics | Admin-only `GET /api/v1/data/coverage` plus Operations UI for cricket/football counts, structured scorecard coverage, metadata breakdown and provider provenance | Run against actual populated database; add source-catalogue coverage and provider freshness checks |
+| Cricket historical acquisition | Consolidated Cricsheet all-match ZIP adapter; normalized Test/ODI/T20/IT20/ODM/MDM, gender/team type, multi-day dates, super-overs, no-delivery matches, player registry identities and idempotent reconciliation | Run the 23,604-match published archive against a verified database backup; review 388 withheld matches and prove actual database coverage |
+| Football historical acquisition | StatsBomb local-checkout adapter persists results even when event files are missing; manifest reports competition/season/team/date and event completeness | Ingest a permitted full StatsBomb Open Data checkout; verify source and DB coverage; expand only with licensed sources |
+| Data coverage diagnostics | Admin-only `GET /api/v1/data/coverage` plus Operations UI for cricket/football counts, structured scorecard coverage, metadata breakdown and provider provenance; both ingestion pipelines emit source coverage manifests | Run against actual populated database; add source-catalogue coverage and provider freshness checks |
 | Database/migration reliability | Alembic metadata registered; migration-first startup; migrations through `0016`; CI checks fresh PostgreSQL and upgrade from `0014` with `alembic check` | Verify real local/staging database revision, backup/restore and safe rollout before applying migrations |
 | Match calendar | Match table and provider historical imports exist; calendar API lists persisted records | Automated future fixture discovery/sync, competition filters, freshness monitoring and complete calendar UI |
 | Live match ingestion | Generic MatchEvent storage and live status enum exist | Provider adapters, polling/webhooks, idempotent event ingestion, reconciliation, live-state projections |
 | In-play predictions | No verified live prediction engine | Sport-specific state-aware models, probability snapshots after material events, calibration and latency monitoring |
 | RAG | Document ingestion/chunking, optional Ollama embeddings, lexical fallback, cited as-of retrieval/answers, and admin-approved RSS/Atom excerpt crawling exist | Source inventory and rights review by market/sport/tournament, licensed search/provider connectors, canonical entity resolution, scaled vector/lexical index, retrieval/citation/freshness/abstention evaluation |
-| Match prediction | Elo/Poisson baselines exist | Trained, sport-specific models, leakage-safe walk-forward validation and calibration |
+| Feature engineering | `team-form-v4` default candidate contract (58 dimensions) scopes cricket history by format, gender, team type and balls-per-over; v1/v2/v3 remain replayable | Rebuild snapshots from verified complete data, compare v4 against existing champions and baselines, then validate by sport/format/gender/competition |
+| Match prediction | Elo/Poisson baselines and model lifecycle primitives exist; v4 feature contract is implemented but not performance-certified | Trained, sport-specific models, leakage-safe walk-forward validation and calibration |
 | Player prediction | Poisson proxy exists | Historical player feature pipeline, role/lineup/minutes uncertainty and trained forecasts |
 | Learning | Post-match scoring and offline governance primitives exist | Automated ingestion/evaluation/training, champion/challenger execution, approval/promotion and rollback |
 | Research agent | Admin-governed feed registration and crawl jobs plus manual claim review exist | Broader approved source discovery, source ranking, multilingual extraction, structured claim verification/expiry, provider/entity reconciliation and coverage monitoring |
@@ -28,8 +30,11 @@ This document is the implementation source of truth for the private research pro
 - PR #27 merged: Alembic metadata consistency, removal of implicit table creation, migration-first Compose startup and worker ordering. CI validates `alembic upgrade head` plus `alembic check` on fresh PostgreSQL and a separate upgrade from `0014_account_security`.
 - PR #31 merged: admin-only persisted data coverage endpoint and Operations UI.
 - PR #32 merged: consolidated Cricsheet all-match archive adapter, migration `0016`, normalized cricket metadata, player registry IDs, super-over and no-delivery handling, idempotent reconciliation and source-attributed coverage manifests.
-- PR #32 passed 103 backend tests and the PostgreSQL end-to-end workflow, including fresh and prior-revision migration checks, API startup, ingestion tests, prediction/evaluation smoke tests and frontend production build.
-- The archive pipeline has been tested with synthetic ZIP fixtures. The published full archive has not yet been downloaded or ingested into the owner's populated database; actual source/database coverage remains unverified.
+- PR #32 passed 103 backend tests and PostgreSQL end-to-end validation for migration to `0016`, fresh/prior-revision upgrades, API startup, ingestion tests, prediction/evaluation smoke tests and frontend build.
+- PR #33 refreshed project state, backlog and implementation plan.
+- PR #34 added `team-form-v4` (58 dimensions), format/gender/team-type/balls-per-over scoped cricket history and v1/v2/v3 champion compatibility; 105 backend tests and end-to-end validation passed.
+- PR #35 retained StatsBomb result-only matches, rejected missing final scores and added competition/season/team/date/event-coverage manifests; 106 backend tests and end-to-end validation passed.
+- Both historical ingestion pipelines are tested with synthetic fixtures. The published Cricsheet archive and full StatsBomb Open Data checkout have not yet been ingested into the owner's populated database; actual source/database coverage remains unverified.
 - Production deployment remains deferred. The production website workflow is gated by `ENABLE_PRODUCTION_DEPLOY`; its deploy job was skipped.
 
 ## Required architecture
