@@ -93,3 +93,45 @@ GET /api/v1/models lists candidates and champions. POST /api/v1/models/{id}/prom
 Docker Compose now includes a dedicated worker service alongside PostgreSQL, API and frontend. The worker reads the normalized feed URLs/tokens and polling intervals from environment variables, writes fixtures/live events/final scorecards to the same PostgreSQL database, refreshes future predictions and runs queued post-match/model jobs. Start the local stack with docker compose up --build; with no provider URLs configured, it will log that feeds are unconfigured and will not synthesize matches.
 
 The fixture calendar's prediction view is backed by GET /api/v1/matches/upcoming/predictions. Use POST /api/v1/predictions/generate-upcoming to generate or refresh future predictions immediately after promoting a champion.
+
+
+## Consolidated Cricsheet archive and persisted coverage — PRs #31 and #32
+
+PR #32 adds a consolidated historical ingestion path using Cricsheet's `all_json.zip` archive rather than only the separate Test/ODI/T20 archive set. The archive is read member-by-member without extracting ZIP paths. Source URL and ODC-BY 1.0 licence are recorded in the backfill manifest; retain attribution and do not represent the archive as complete world cricket because Cricsheet documents withheld/unavailable matches.
+
+Normalized cricket metadata now includes:
+- Match format: `TEST`, `ODI`, `T20`, `IT20`, `ODM`, `MDM`.
+- Source-provided gender and team type.
+- Source-provided balls per over, scheduled overs and season.
+- Multi-day match end date.
+- Super-over marker per innings.
+- Cricsheet registry IDs as provider-scoped player identities.
+
+Missing source metadata remains null; it is not inferred. Valid no-delivery/no-result matches are retained and counted separately. Reimport reconciles match metadata, player identities, scorecard rows and delivery events without duplicating records. It updates existing records and does not delete existing rows.
+
+Migration `0016_cricket_match_metadata` adds nullable match metadata columns and a super-over flag. The admin-only `GET /api/v1/data/coverage` endpoint and Operations UI expose persisted match, entity, structured-scorecard, format/gender and provider provenance counts. These counts describe the database only and do not prove source-wide completeness.
+
+Validation on PR #32:
+- 103 backend tests passed, including all supported formats, no-delivery records, multi-day metadata, super overs, player registry identity, idempotent reconciliation and synthetic consolidated-ZIP coverage manifests.
+- Fresh PostgreSQL migration to `0016` and `alembic check` passed.
+- Upgrade from `0014_account_security` through `0016` and `alembic check` passed.
+- API startup, backend/ingestion tests, prediction/evaluation smoke tests, frontend production build, Compose and mobile/desktop configuration checks passed.
+
+The full published archive has not yet been downloaded or ingested into the owner's populated database in this session. Before running it locally or in staging:
+1. Take and verify a PostgreSQL backup.
+2. Read the actual Alembic revision and database identity without modifying data.
+3. Run the archive in manifest/normalization mode first and inspect counts, validation issues and coverage breakdowns.
+4. Review the ODC-BY attribution and source limitations.
+5. Load into the existing database only after the backup and migration revision are confirmed; use the idempotent reconciliation path.
+6. Re-run the admin data-coverage report and compare before/after counts.
+
+Example commands from the backend container:
+
+```bash
+python -m app.ingestion.cricsheet_backfill --output /app/data/cricsheet
+python -m app.ingestion.cricsheet_backfill --output /app/data/cricsheet --load-db
+```
+
+PR #31 adds the persisted coverage endpoint/UI; PR #32 adds cricket format/gender breakdowns to that report. Football historical coverage remains limited to selected StatsBomb Open Data competitions/seasons until broader licensed data sources are configured.
+
+Production deployment, domain setup and store publication remain deferred. The production website workflow is guarded by `ENABLE_PRODUCTION_DEPLOY` and its deploy job was skipped during this implementation batch.
