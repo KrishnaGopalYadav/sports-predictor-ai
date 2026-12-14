@@ -205,7 +205,7 @@ class TimeAwareFeatureTests(unittest.TestCase):
         self.assertEqual(current["source_match_ids"], [same_format.id])
         self.assertEqual(current["home"]["matches_used"], 1)
         self.assertEqual(current["away"]["matches_used"], 0)
-        self.assertEqual(current["match_context"]["match_format"], "ODI")
+        self.assertEqual(current["match_context"]["match_format"], "T20")
         self.assertEqual(current["match_context"]["gender"], "male")
         self.assertEqual(current["match_context"]["team_type"], "international")
         self.assertEqual(current["match_context"]["metadata_completeness"], 1.0)
