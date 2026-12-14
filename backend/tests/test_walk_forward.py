@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.database import Base
 from app.models import Match, MatchStatus, Sport, Team
-from app.sports import models as sport_models  # noqa: F401
+import app.sports.models as sport_models  # noqa: F401
 from app.sports import feature_models, backtest_models  # noqa: F401
 from app.sports.backtest_models import BacktestPrediction, BacktestRun
 from app.ml.walk_forward import get_backtest_run, run_walk_forward_elo
