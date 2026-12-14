@@ -271,7 +271,7 @@ def ingest_directory(root: Path, output: Path, load_db: bool = False) -> dict[st
                         counts["invalid"] += 1
                         continue
 
-                    target.write(json.dumps(item, separators=(",", ":"), default=str) + "\\n")
+                    target.write(json.dumps(item, separators=(",", ":"), default=str) + "\n")
                     counts["matches_normalized"] += 1
                     counts["events"] += item["events_count"]
                     counts["player_stat_rows"] += len(item["players"])
