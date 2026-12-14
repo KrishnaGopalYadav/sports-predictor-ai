@@ -132,4 +132,31 @@ class TrainedModelTests(unittest.TestCase):
         self.db.commit()
         with self.assertRaisesRegex(ValueError,"at least 35"): train_candidate(self.db,"cricket")
 
+    def test_v4_vector_encodes_cricket_format_gender_and_ball_configuration(self):
+        team_features = {
+            "win_rate": None, "average_scored": None, "average_conceded": None,
+            "days_since_last_match": None, "matches_used": 0,
+            "venue_win_rate": None, "competition_win_rate": None,
+            "recent_form_momentum": None, "venue_matches_used": 0,
+            "competition_matches_used": 0,
+        }
+        features = {
+            "home": team_features, "away": team_features, "context": {},
+            "match_context": {
+                "match_format": "IT20", "gender": "female", "team_type": "international",
+                "balls_per_over": 6, "scheduled_overs": 20,
+                "format_known": 1.0, "gender_known": 1.0, "team_type_known": 1.0,
+                "balls_per_over_known": 1.0, "metadata_completeness": 1.0,
+            },
+        }
+        vector = _vector(features, "cricket", "team-form-v4")
+        self.assertEqual(len(vector), 58)
+        self.assertEqual(vector[45], 1.0)  # IT20 one-hot
+        self.assertEqual(vector[49], 1.0)  # female one-hot
+        self.assertEqual(vector[50], 1.0)  # international one-hot
+        self.assertEqual(vector[52], 1.0)  # balls per over / 6
+        self.assertAlmostEqual(vector[53], 0.4)  # scheduled overs / 50
+        self.assertEqual(vector[-1], 1.0)  # metadata completeness
+
+
 if __name__=="__main__": unittest.main()
