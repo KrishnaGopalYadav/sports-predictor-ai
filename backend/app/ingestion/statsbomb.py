@@ -16,8 +16,14 @@ from typing import Any
 
 
 def normalize_match(match: dict[str, Any], events: list[dict[str, Any]]) -> dict[str, Any]:
-    home = match.get("home_team", {}).get("home_team_name")
-    away = match.get("away_team", {}).get("away_team_name")
+    if not isinstance(match, dict):
+        raise ValueError("StatsBomb match must be a JSON object")
+    home_data = match.get("home_team") or {}
+    away_data = match.get("away_team") or {}
+    if not isinstance(home_data, dict) or not isinstance(away_data, dict):
+        raise ValueError("StatsBomb home/away team metadata must be JSON objects")
+    home = home_data.get("home_team_name")
+    away = away_data.get("away_team_name")
     if not home or not away:
         raise ValueError("StatsBomb match is missing home or away team")
     if match.get("match_id") is None:
@@ -34,8 +40,8 @@ def normalize_match(match: dict[str, Any], events: list[dict[str, Any]]) -> dict
     datetime.fromisoformat(match_date)
     if events is None:
         events = []
-    if not isinstance(events, list):
-        raise ValueError("StatsBomb events must be a JSON list")
+    if not isinstance(events, list) or any(not isinstance(event, dict) for event in events):
+        raise ValueError("StatsBomb events must be a list of JSON objects")
     players: dict[str, dict[str, Any]] = {}
     team_xg: dict[str, float] = {}
     for event in events:
