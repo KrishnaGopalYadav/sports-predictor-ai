@@ -22,7 +22,7 @@ def _vector(features,sport,feature_set_version=FEATURE_SET_VERSION):
     hvc,avc=min(1,n(h.get("venue_matches_used"))/5),min(1,n(a.get("venue_matches_used"))/5)
     hcc,acc=min(1,n(h.get("competition_matches_used"))/5),min(1,n(a.get("competition_matches_used"))/5)
     contextual=base+[hv,av,hv-av,cv,ca,cv-ca,hmom,amom,hmom-amom,hvc,avc,hcc,acc]
-    if feature_set_version==PREVIOUS_FEATURE_SET_VERSION:
+    if feature_set_version==SECOND_PREVIOUS_FEATURE_SET_VERSION:
         return contextual
     context=features.get("context") or {}
     ncontext=lambda key: n(context.get(key))
