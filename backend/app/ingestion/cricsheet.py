@@ -1,4 +1,4 @@
-"""Cricsheet T20 JSON ZIP ingestion; raw archive members are never extracted."""
+"""Cricsheet all-match JSON ZIP ingestion; raw archive members are never extracted."""
 from __future__ import annotations
 import argparse, json, logging, shutil, urllib.request, zipfile
 from datetime import date, datetime, time, timezone
@@ -14,7 +14,7 @@ from app.sports.models import CricketInnings, CricketBattingPerformance, Cricket
 from app.sports.cricket.aggregates import aggregate_innings
 
 LOG = logging.getLogger("sports_predictor.ingestion.cricsheet")
-DEFAULT_URL = "https://cricsheet.org/downloads/t20s_json.zip"
+DEFAULT_URL = "https://cricsheet.org/downloads/all_json.zip"
 
 def read_json_members(archive_path: Path) -> Iterator[tuple[str, dict[str, Any]]]:
     with zipfile.ZipFile(archive_path) as archive:
@@ -250,6 +250,7 @@ def ingest_archive(archive: Path, output: Path, load_db: bool = False) -> dict[s
     counts = {"files_seen":0,"matches_normalized":0,"matches_loaded":0,
               "duplicates_skipped":0,"invalid_matches":0,"deliveries":0}
     issues: dict[str,int] = {}
+    coverage = {key: {} for key in ("match_format", "gender", "team_type", "competition", "season")}
     db = SessionLocal() if load_db else None
     try:
         with normalized.open("w", encoding="utf-8") as target:
@@ -263,6 +264,9 @@ def ingest_archive(archive: Path, output: Path, load_db: bool = False) -> dict[s
                 if found: counts["invalid_matches"] += 1; continue
                 target.write(json.dumps(item, separators=(",",":"), default=str) + "\n")
                 counts["matches_normalized"] += 1; counts["deliveries"] += item["delivery_count"]
+                for key in coverage:
+                    value = str(item.get(key) or "unknown")
+                    coverage[key][value] = coverage[key].get(value, 0) + 1
                 if db is not None:
                     try:
                         inserted = persist_match(db, item); db.commit()
@@ -273,16 +277,17 @@ def ingest_archive(archive: Path, output: Path, load_db: bool = False) -> dict[s
         if db is not None: db.close()
     manifest = {"provider":"Cricsheet","archive":archive.name,
         "generated_at":datetime.now(timezone.utc).isoformat(),"counts":counts,
-        "validation_issues":issues,"normalized_file":str(normalized),"database_loaded":load_db,
-        "notes":["T20 JSON adapter; deliveries stored as MatchEvent JSON payloads.",
-        "Structured innings, batting, bowling, and observed player-team affiliations are persisted when --load-db is enabled."]}
+        "coverage":coverage,"validation_issues":issues,"normalized_file":str(normalized),"database_loaded":load_db,
+        "notes":["All-match JSON adapter; includes the formats and competitions present in the published all-match archive.",
+        "Gender, team type, match format, balls per over and scheduled overs are normalized when provided.",
+        "Deliveries are stored as MatchEvent JSON payloads; structured innings, batting, bowling, player registry identities and observed player-team affiliations are persisted when --load-db is enabled."]}
     (output / "manifest.json").write_text(json.dumps(manifest,indent=2),encoding="utf-8")
     return manifest
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Ingest Cricsheet T20 JSON ZIP")
+    parser = argparse.ArgumentParser(description="Ingest Cricsheet all-match JSON ZIP")
     parser.add_argument("--source",type=Path,help="Downloaded Cricsheet ZIP")
-    parser.add_argument("--download",action="store_true",help="Download the Cricsheet T20 archive")
+    parser.add_argument("--download",action="store_true",help="Download the Cricsheet all-match archive")
     parser.add_argument("--url",default=DEFAULT_URL)
     parser.add_argument("--output",type=Path,default=Path("/app/data/processed/cricsheet"))
     parser.add_argument("--load-db",action="store_true",help="Load normalized records into PostgreSQL")
