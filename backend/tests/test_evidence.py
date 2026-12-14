@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.database import Base
 from app.models import Match, MatchStatus, Sport, Team
-from app.sports import models as sport_models  # noqa: F401
+import app.sports.models as sport_models  # noqa: F401
 from app.sports.evidence_models import MatchEvidence
 from app.sports.evidence import evidence_as_of, ingest_evidence, verify_evidence, evidence_review_queue, resolve_conflicted_evidence
 
