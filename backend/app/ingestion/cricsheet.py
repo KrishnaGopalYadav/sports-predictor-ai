@@ -165,43 +165,85 @@ def insert_player_team_affiliations(db: Session, rows: list[dict[str, Any]]) -> 
 
 
 def persist_match(db: Session, item: dict[str, Any]) -> bool:
+    """Create or reconcile one source match without duplicating its structured records."""
     provider_id = Path(item["source_file"]).stem
     identity = db.scalar(select(ExternalIdentity).where(
         ExternalIdentity.provider == "cricsheet", ExternalIdentity.sport == "cricket",
         ExternalIdentity.entity_type == "match", ExternalIdentity.external_id == provider_id))
-    if identity is not None:
-        return False
-    existing = db.scalar(select(Match).where(Match.external_id == item["external_id"]))
-    if existing is not None:
-        db.add(ExternalIdentity(provider="cricsheet", sport="cricket", entity_type="match",
-                                external_id=provider_id, internal_id=existing.id))
-        db.flush()
-        return False
-    home, away = (get_or_create_team(db, n) for n in item["teams"])
-    competition = db.scalar(select(Competition).where(
-        Competition.sport == Sport.cricket, Competition.name == item["competition"],
-        Competition.season == item["season"]))
+    existing = db.get(Match, identity.internal_id) if identity is not None else None
+    if existing is None:
+        existing = db.scalar(select(Match).where(Match.external_id == item["external_id"]))
+    is_new = existing is None
+
+    home, away = (get_or_create_team(db, name) for name in item["teams"])
+    competition = None
+    if existing is not None and existing.competition_id and item.get("season") is None:
+        current_competition = db.get(Competition, existing.competition_id)
+        if current_competition is not None and current_competition.name == item["competition"]:
+            competition = current_competition
     if competition is None:
-        competition = Competition(sport=Sport.cricket, name=item["competition"], season=item["season"])
-        db.add(competition); db.flush()
-    venue_id = None
+        competition = db.scalar(select(Competition).where(
+            Competition.sport == Sport.cricket, Competition.name == item["competition"],
+            Competition.season == item.get("season")))
+    if competition is None:
+        competition = Competition(sport=Sport.cricket, name=item["competition"], season=item.get("season"))
+        db.add(competition)
+        db.flush()
+
+    venue_id = existing.venue_id if existing is not None else None
     if item.get("venue"):
         venue = db.scalar(select(Venue).where(Venue.sport == Sport.cricket, Venue.name == item["venue"]))
         if venue is None:
-            venue = Venue(sport=Sport.cricket, name=item["venue"]); db.add(venue); db.flush()
+            venue = Venue(sport=Sport.cricket, name=item["venue"])
+            db.add(venue)
+            db.flush()
         venue_id = venue.id
-    match = Match(sport=Sport.cricket, external_id=item["external_id"],
-        competition_id=competition.id, venue_id=venue_id, home_team_id=home.id, away_team_id=away.id,
-        scheduled_at=datetime.fromisoformat(item["scheduled_at"]),
-        match_end_date=date.fromisoformat(item["match_end_date"]) if item.get("match_end_date") else None,
-        status=MatchStatus.completed, match_format=item.get("format"),
-        gender=item.get("gender"), team_type=item.get("team_type"),
-        balls_per_over=item.get("balls_per_over"), scheduled_overs=item.get("scheduled_overs"),
-        result=str(item.get("winner") or json.dumps(item.get("result") or {})),
-        raw_payload=json.dumps({k:v for k,v in item.items() if k not in {"deliveries","player_rosters"}}, default=str))
-    db.add(match); db.flush()
-    db.add(ExternalIdentity(provider="cricsheet", sport="cricket", entity_type="match",
-                            external_id=provider_id, internal_id=match.id))
+
+    raw_payload = json.dumps(
+        {key: value for key, value in item.items() if key not in {"deliveries", "player_rosters"}},
+        default=str,
+    )
+    result = str(item.get("winner") or json.dumps(item.get("result") or {}))
+    if existing is None:
+        match = Match(
+            sport=Sport.cricket, external_id=item["external_id"],
+            competition_id=competition.id, venue_id=venue_id,
+            home_team_id=home.id, away_team_id=away.id,
+            scheduled_at=datetime.fromisoformat(item["scheduled_at"]),
+            match_end_date=date.fromisoformat(item["match_end_date"]) if item.get("match_end_date") else None,
+            status=MatchStatus.completed, match_format=item.get("format"),
+            gender=item.get("gender"), team_type=item.get("team_type"),
+            balls_per_over=item.get("balls_per_over"), scheduled_overs=item.get("scheduled_overs"),
+            result=result, raw_payload=raw_payload,
+        )
+        db.add(match)
+        db.flush()
+    else:
+        match = existing
+        match.competition_id = competition.id
+        match.venue_id = venue_id
+        match.home_team_id = home.id
+        match.away_team_id = away.id
+        match.scheduled_at = datetime.fromisoformat(item["scheduled_at"])
+        if item.get("match_end_date"):
+            match.match_end_date = date.fromisoformat(item["match_end_date"])
+        match.status = MatchStatus.completed
+        for field in ("format", "gender", "team_type", "balls_per_over", "scheduled_overs"):
+            value = item.get(field)
+            if value is not None:
+                setattr(match, "match_format" if field == "format" else field, value)
+        match.result = result
+        match.raw_payload = raw_payload
+        db.flush()
+
+    if identity is None:
+        db.add(ExternalIdentity(provider="cricsheet", sport="cricket", entity_type="match",
+                                external_id=provider_id, internal_id=match.id))
+        db.flush()
+    elif identity.internal_id != match.id:
+        identity.internal_id = match.id
+        db.flush()
+
     team_ids = {name: get_or_create_team(db, name).id for name in item["teams"]}
     player_ids = {}
     registry = item.get("player_registry") or {}
@@ -214,6 +256,7 @@ def persist_match(db: Session, item: dict[str, Any]) -> bool:
         if name not in player_ids:
             player = get_or_create_player(db, name, None, registry.get(name))
             player_ids[name] = player.id
+
     match_time = datetime.fromisoformat(item["scheduled_at"])
     affiliation_rows = []
     for team_name, names in (item.get("player_rosters") or {}).items():
@@ -222,35 +265,93 @@ def persist_match(db: Session, item: dict[str, Any]) -> bool:
             continue
         for player_name in names or []:
             player_id = player_ids.get(player_name)
-            if player_id is None:
-                continue
-            affiliation_rows.append({
-                "sport": "cricket", "player_id": player_id, "team_id": team_id,
-                "valid_from": match_time, "source_provider": "cricsheet",
-                "source_match_id": provider_id,
-            })
+            if player_id is not None:
+                affiliation_rows.append({
+                    "sport": "cricket", "player_id": player_id, "team_id": team_id,
+                    "valid_from": match_time, "source_provider": "cricsheet",
+                    "source_match_id": provider_id,
+                })
     insert_player_team_affiliations(db, affiliation_rows)
+
+    existing_innings = {
+        row.innings_number: row
+        for row in db.query(CricketInnings).filter(CricketInnings.match_id == match.id).all()
+    }
     for innings_data in aggregate_innings({"raw_innings": item.get("raw_innings", [])}):
         batting_team_id = team_ids.get(innings_data["batting_team"])
         if batting_team_id is None:
             continue
-        innings_row = CricketInnings(match_id=match.id,
-            innings_number=innings_data["innings_number"], is_super_over=innings_data.get("is_super_over", False),
-            batting_team_id=batting_team_id, runs=innings_data["runs"], wickets=innings_data["wickets"],
-            legal_balls=innings_data["legal_balls"], extras=innings_data["extras"])
-        db.add(innings_row); db.flush()
+        innings_row = existing_innings.get(innings_data["innings_number"])
+        if innings_row is None:
+            innings_row = CricketInnings(
+                match_id=match.id, innings_number=innings_data["innings_number"],
+                is_super_over=innings_data.get("is_super_over", False),
+                batting_team_id=batting_team_id, runs=innings_data["runs"],
+                wickets=innings_data["wickets"], legal_balls=innings_data["legal_balls"],
+                extras=innings_data["extras"],
+            )
+            db.add(innings_row)
+            db.flush()
+            existing_innings[innings_row.innings_number] = innings_row
+        else:
+            innings_row.is_super_over = innings_data.get("is_super_over", False)
+            innings_row.batting_team_id = batting_team_id
+            innings_row.runs = innings_data["runs"]
+            innings_row.wickets = innings_data["wickets"]
+            innings_row.legal_balls = innings_data["legal_balls"]
+            innings_row.extras = innings_data["extras"]
+
+        batting_rows = {
+            row.player_id: row
+            for row in db.query(CricketBattingPerformance).filter(
+                CricketBattingPerformance.innings_id == innings_row.id).all()
+        }
         for player_name, stats in innings_data["batting"].items():
-            if player_name in player_ids:
-                db.add(CricketBattingPerformance(innings_id=innings_row.id,
-                    player_id=player_ids[player_name], **stats))
+            player_id = player_ids.get(player_name)
+            if player_id is None:
+                continue
+            performance = batting_rows.get(player_id)
+            if performance is None:
+                performance = CricketBattingPerformance(innings_id=innings_row.id, player_id=player_id, **stats)
+                db.add(performance)
+            else:
+                for field, value in stats.items():
+                    setattr(performance, field, value)
+
+        bowling_rows = {
+            row.player_id: row
+            for row in db.query(CricketBowlingPerformance).filter(
+                CricketBowlingPerformance.innings_id == innings_row.id).all()
+        }
         for player_name, stats in innings_data["bowling"].items():
-            if player_name in player_ids:
-                db.add(CricketBowlingPerformance(innings_id=innings_row.id,
-                    player_id=player_ids[player_name], **stats))
-    for seq, delivery in enumerate(item["deliveries"], start=1):
-        db.add(MatchEvent(match_id=match.id, sequence_no=seq, event_type="delivery",
-                          payload=json.dumps(delivery, separators=(",", ":"), default=str)))
-    return True
+            player_id = player_ids.get(player_name)
+            if player_id is None:
+                continue
+            performance = bowling_rows.get(player_id)
+            if performance is None:
+                performance = CricketBowlingPerformance(innings_id=innings_row.id, player_id=player_id, **stats)
+                db.add(performance)
+            else:
+                for field, value in stats.items():
+                    setattr(performance, field, value)
+
+    existing_events = {
+        row.sequence_no: row
+        for row in db.query(MatchEvent).filter(
+            MatchEvent.match_id == match.id, MatchEvent.event_type == "delivery").all()
+        if row.sequence_no is not None
+    }
+    for sequence, delivery in enumerate(item.get("deliveries", []), start=1):
+        payload = json.dumps(delivery, separators=(",", ":"), default=str)
+        event = existing_events.get(sequence)
+        if event is None:
+            db.add(MatchEvent(match_id=match.id, external_id=f"cricsheet:{provider_id}:{sequence}",
+                              sequence_no=sequence, event_type="delivery", payload=payload))
+        else:
+            event.payload = payload
+            event.external_id = event.external_id or f"cricsheet:{provider_id}:{sequence}"
+    return is_new
+
 
 def ingest_archive(archive: Path, output: Path, load_db: bool = False) -> dict[str, Any]:
     output.mkdir(parents=True, exist_ok=True)
