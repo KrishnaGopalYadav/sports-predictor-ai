@@ -289,6 +289,8 @@ def build_match_features(db: Session, match_id: int, lookback: int = 5, feature_
             prior_query = prior_query.where(Match.gender == target.gender)
         if target.team_type:
             prior_query = prior_query.where(Match.team_type == target.team_type)
+        if target.balls_per_over is not None:
+            prior_query = prior_query.where(Match.balls_per_over == target.balls_per_over)
     prior_matches = db.scalars(prior_query.order_by(Match.scheduled_at.desc())).all()
 
     home_features, home_sources = _team_features(db, home, prior_matches, lookback, cutoff,
@@ -308,7 +310,7 @@ def build_match_features(db: Session, match_id: int, lookback: int = 5, feature_
         "leakage_policy": "completed_matches_scheduled_strictly_before_feature_as_of",
     }
     if feature_set_version == FEATURE_SET_VERSION:
-        known = [bool(target.match_format), bool(target.gender), bool(target.team_type)]
+        known = [bool(target.match_format), bool(target.gender), bool(target.team_type), target.balls_per_over is not None]
         features["match_context"] = {
             "match_format": target.match_format,
             "gender": target.gender,
@@ -318,6 +320,7 @@ def build_match_features(db: Session, match_id: int, lookback: int = 5, feature_
             "format_known": float(bool(target.match_format)),
             "gender_known": float(bool(target.gender)),
             "team_type_known": float(bool(target.team_type)),
+            "balls_per_over_known": float(target.balls_per_over is not None),
             "metadata_completeness": round(sum(known) / len(known), 6),
         }
     if feature_set_version in {FEATURE_SET_VERSION, PREVIOUS_FEATURE_SET_VERSION}:
