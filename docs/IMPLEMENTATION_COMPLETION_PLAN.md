@@ -135,3 +135,31 @@ python -m app.ingestion.cricsheet_backfill --output /app/data/cricsheet --load-d
 PR #31 adds the persisted coverage endpoint/UI; PR #32 adds cricket format/gender breakdowns to that report. Football historical coverage remains limited to selected StatsBomb Open Data competitions/seasons until broader licensed data sources are configured.
 
 Production deployment, domain setup and store publication remain deferred. The production website workflow is guarded by `ENABLE_PRODUCTION_DEPLOY` and its deploy job was skipped during this implementation batch.
+
+
+## Cricket format-aware feature engineering — PR #34
+
+The default feature-set version for new candidate snapshots is now `team-form-v4`. It scopes historical cricket form to the target's known match format, gender, team type and balls-per-over configuration. Five-ball and six-ball T20 histories are not mixed. The snapshot records source metadata and metadata completeness; missing source values remain unknown.
+
+Feature-vector compatibility is retained for existing champions:
+- v1: 12 dimensions;
+- v2: 25 dimensions;
+- v3: 42 dimensions;
+- v4: 58 dimensions.
+
+Existing v1/v2/v3 champions continue to request their original vector contract. v4 is a new candidate feature contract, not an automatic champion promotion or a claim of improved prediction quality. It must be compared with prior champions and simple baselines using chronological holdouts and calibration by sport/format/gender/competition.
+
+PR #34 passed 105 backend tests, including format/gender/team-type/balls-per-over history scoping, v4 vector encoding and legacy champion compatibility. PostgreSQL end-to-end, prediction/evaluation API smoke tests, frontend build, Compose and platform checks passed.
+
+## Football historical source completeness — PR #35
+
+The StatsBomb Open Data adapter remains a local-checkout importer; it does not download data or imply commercial-feed rights. It now:
+- retains a valid completed match and final score when the corresponding event JSON file is absent;
+- leaves missing player/event/xG statistics absent rather than fabricating them;
+- rejects missing or negative final scores and malformed event objects;
+- emits a manifest with competition, season, competition-season, team and date-range coverage;
+- records event counts, player-stat counts, matches with/without events, missing event files and an ingestion timestamp.
+
+The source repository URL and attribution/licence notice are included in the manifest. The manifest describes the local checkout only; it is not proof of comprehensive world-football coverage. PR #35 passed 106 backend tests and the full PostgreSQL end-to-end workflow, including migration checks, API startup, prediction/evaluation smoke tests, frontend build, Compose and platform configuration.
+
+The next operational gate is to ingest a permitted full StatsBomb Open Data checkout and compare its manifest with the persisted database coverage. Do not treat missing event files as 0–0 or missing player stats as zero contributions.
