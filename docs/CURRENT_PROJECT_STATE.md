@@ -6,7 +6,7 @@ This is a remote GitHub audit. It does not claim access to the owner's Mac, Dock
 
 Repository: `KrishnaGopalYadav/sports-predictor-ai`
 Default branch: `main`
-Audited main SHA: `2dc05138644a93aafb3e82fa3ae6dc6864dac3e3`
+Audited main SHA: `48acf272f0153e74be0a27174f4d6a2fc73b9701`
 Audit date: 2026-12-14
 
 ## Current repository state
@@ -23,6 +23,9 @@ The README positions the product as a private research/validation system, not a 
 - PR #30 — current project state audit: merged 2026-12-14.
 - PR #31 — admin data coverage diagnostics API and Operations UI: merged 2026-12-14 after backend tests and end-to-end simulation.
 - PR #32 — consolidated Cricsheet all-match ingestion and normalized cricket metadata: merged 2026-12-14 after 103 backend tests and PostgreSQL end-to-end validation.
+- PR #33 — refresh current state, backlog and implementation plan: merged 2026-12-14.
+- PR #34 — format-aware cricket feature set v4: merged 2026-12-14 after 105 backend tests and PostgreSQL end-to-end validation.
+- PR #35 — StatsBomb missing-event handling and coverage manifests: merged 2026-12-14 after 106 backend tests and PostgreSQL end-to-end validation.
 - PRs #24–#29 are also merged; #29 provides the rights-aware research crawler.
 - PRs #24–#26 are merged and include accounts/RBAC, admin env forwarding and browser auth/security hardening.
 
@@ -39,7 +42,7 @@ The PR's end-to-end workflow now runs both `alembic upgrade head` and `alembic c
 
 ## Branch reconciliation inventory
 
-The following is the initial remote branch comparison against the pre-PR31/32 main baseline. Ahead/behind counts are Git commit graph counts, not proof of unique useful product work; several feature branches were squash-merged and therefore retain old commit ancestry. The branches `feature/data-coverage-diagnostics` and `feature/cricsheet-all-match-archive` have since been merged through PRs #31 and #32. Do not cherry-pick their historical branches.
+The following is the initial remote branch comparison against the pre-PR31/32 main baseline. Ahead/behind counts are Git commit graph counts, not proof of unique useful product work; several feature branches were squash-merged and therefore retain old commit ancestry. The branches `feature/data-coverage-diagnostics`, `feature/cricsheet-all-match-archive`, `feature/format-aware-cricket-features` and `feature/statsbomb-coverage-manifest` have since been merged through PRs #31, #32, #34 and #35. Do not cherry-pick their historical branches.
 
 | Branch | Ahead | Behind | Status |
 |---|---:|---:|---|
@@ -77,11 +80,13 @@ The branches already behind main with no unique commits in the comparison are ca
 
 ## CI evidence
 
-PR #32 head `af44aedfa54c4bca450195640ac04ea7bfe209ec` passed 103 backend tests and the complete end-to-end simulation, including migration to `0016`, `alembic check`, upgrade from `0014`, API startup, backend/ingestion tests, prediction/evaluation smoke tests, frontend production build, Compose and platform configuration. The merge commit on main is `2dc05138644a93aafb3e82fa3ae6dc6864dac3e3`; its post-merge CI was still running at the time of this update.
+PR #32 head `af44aedfa54c4bca450195640ac04ea7bfe209ec` passed 103 backend tests and the complete end-to-end simulation, including migration to `0016`, `alembic check`, upgrade from `0014`, API startup, backend/ingestion tests, prediction/evaluation smoke tests, frontend production build, Compose and platform configuration.
+
+PR #34 head `ea7be09c81942adadc1dee1f7b784d6a52036522` passed 105 backend tests and the complete end-to-end simulation. PR #35 head `c09d6c9beb133ea98c3c3b6d30f6be23da3120cf` passed 106 backend tests and the complete end-to-end simulation, including fresh/prior-revision PostgreSQL migration checks, API startup, prediction/evaluation smoke tests, frontend build, Compose and platform configuration. The current main merge commit is `48acf272f0153e74be0a27174f4d6a2fc73b9701`; post-merge CI is commit-specific.
 
 The deployment workflow `web-deploy.yml` was triggered by the main push but its deploy job was **skipped** because `ENABLE_PRODUCTION_DEPLOY` is not set to `true`. No production deployment was performed. Deployment remains explicitly deferred.
 
-CI evidence is commit-specific; it does not certify the owner's local/staging database, actual full-archive ingestion, real provider coverage or prediction quality.
+CI evidence does not certify the owner's local/staging database, actual full-archive ingestion, real provider coverage or prediction quality.
 
 The end-to-end workflow now runs `alembic history`, `alembic upgrade head`, `alembic check`, a separate upgrade from `0014_account_security` to head, API startup against disposable PostgreSQL, backend/ingestion tests, prediction/evaluation smoke tests, frontend production build, Compose and platform configuration validation.
 
@@ -101,27 +106,28 @@ Migration `0015` adds research-source catalog structures. Migration `0016_cricke
 ## Data and provider coverage
 
 Current repository state:
-- Cricket: PR #32 replaces the three-archive T20/ODI/Test backfill with Cricsheet's consolidated `all_json.zip` adapter. It normalizes `TEST`, `ODI`, `T20`, `IT20`, `ODM`, `MDM`, source-provided gender/team type, balls-per-over, scheduled overs, source-provided season and multi-day end date. It preserves multi-innings/super-over metadata, accepts valid no-delivery/no-result matches, stores player registry identities and reconciles previously imported records idempotently. The archive is licensed ODC-BY 1.0 and does not represent all world cricket; Cricsheet documents withheld/unavailable matches.
-- Cricket coverage: the admin-only `GET /api/v1/data/coverage` reports persisted match/scorecard/format/gender coverage. The Operations UI displays those counts. This is database coverage, not source-wide completeness.
-- Football: StatsBomb Open Data import supports selected competitions/seasons from a local checkout/export; it is not a comprehensive fixture or live-data provider.
+- Cricket: PR #32 provides a consolidated Cricsheet `all_json.zip` adapter. It normalizes `TEST`, `ODI`, `T20`, `IT20`, `ODM`, `MDM`, source-provided gender/team type, balls-per-over, scheduled overs, season and multi-day end date. It preserves multi-innings/super-over metadata, accepts valid no-delivery/no-result matches, stores player registry identities and reconciles previously imported records idempotently. The official download page currently lists 23,604 matches (4,806 women's and 18,798 men's) and says 388 matches are withheld; archive coverage changes and does not represent all world cricket. Source: https://cricsheet.org/downloads/.
+- Cricket coverage: the admin-only `GET /api/v1/data/coverage` reports persisted match/scorecard/format/gender/team-type coverage. The Operations UI displays those counts. This is database coverage, not source-wide completeness.
+- Cricket feature engineering: PR #34 advances the default candidate feature contract to `team-form-v4` (58 dimensions). It scopes known cricket history by format, gender, team type and balls-per-over. v1/v2/v3 vector contracts remain available for existing champions. v4 is not proof of predictive improvement; chronological backtesting and calibration remain required.
+- Football: PR #35 improves the StatsBomb Open Data local-checkout importer. It retains verified final scores when event files are missing, does not fabricate player/event statistics, rejects missing final scores and reports coverage by competition, season, teams, date range and event completeness. It still depends on a permitted local StatsBomb Open Data checkout and is not a comprehensive fixture or live-data provider.
 - Sportmonks/provider-normalized sync seams exist, but actual coverage depends on credentials, entitlements, configured competitions and adapter mapping.
 - Research: PR #29 provides an approved-feed crawler foundation, not an unrestricted crawler or complete global source inventory.
-- In-play forecast code remains experimental heuristic output, not trained/calibrated production probabilities. The existing trainer remains a small chronological team-form baseline; broader calibration, segment evaluation, player models and sufficient prospective data remain necessary.
+- In-play forecast code remains experimental heuristic output, not trained/calibrated production probabilities. Model design/evaluation policies now exist, but real chronological backtests, calibration, segment evaluation and prospective validation remain incomplete.
 
-PR #32's synthetic archive fixture validates the consolidated ZIP pipeline; the 151 MB published archive has **not** been downloaded or ingested into the owner's populated database in this session. No live database counts, fixture coverage totals, source freshness, real provider sync success or prediction metrics are currently certified.
+PR #32's synthetic archive fixtures and PR #35's synthetic StatsBomb directory fixtures validate the ingestion code paths. The full Cricsheet archive and a full StatsBomb Open Data checkout have **not** been loaded into the owner's populated database in this session. No live database counts, fixture coverage totals, source freshness, real provider sync success or prediction metrics are currently certified.
 
 ## Immediate next steps
 
 1. Verify a backup and inspect the actual local PostgreSQL revision/data read-only. The connected Railway workspace did not expose a configured Sports Predictor service/database. Do not migrate the user's populated database until backup and revision are verified.
-2. Download the official Cricsheet all-match archive in a controlled local/staging environment, run the new ingestion in dry-run/manifest mode, review rejected records and license attribution, then load only after backup verification.
-3. Measure actual cricket/football database coverage, source identities, competition/season/gender/format coverage, structured-scorecard gaps and fixture freshness.
-4. Expand football historical source coverage beyond selected StatsBomb Open Data competitions and validate provider licensing/entitlements.
-5. Use normalized format/gender/team-type fields in time-aware cricket feature pipelines and evaluate format-specific baselines.
-6. Validate leakage-safe cricket/football baselines with chronological holdouts; report log loss, Brier score and calibration by sport/competition/format.
+2. Download the official Cricsheet all-match archive in a controlled local/staging environment, run the new ingestion in manifest mode, review rejected records and licence attribution, then load only after backup verification.
+3. Ingest a permitted full StatsBomb Open Data checkout and compare the source manifest with persisted football match/player-stat coverage.
+4. Measure actual cricket/football database coverage, source identities, competition/season/gender/format coverage, structured-scorecard gaps and fixture freshness.
+5. Train v4 candidates on verified cricket records, compare them with existing champions and simple baselines, and report log loss, Brier score and calibration by sport/competition/format/gender.
+6. Validate football baselines with chronological holdouts and extend source coverage where permitted.
 7. Complete provider-backed fixture/live ingestion and safe stale-feed behavior; no real provider feed has been certified in this audit.
 8. Complete RAG citation/freshness evaluation and user-facing workflows using real records.
 9. Run backup/restore, security, frontend, end-to-end and private prospective validation before release.
 
 ## Explicit non-claims
 
-This audit does not certify the local database, actual ingestion of the consolidated Cricsheet archive, real-world provider coverage, trained/calibrated prediction quality, or public deployment. The production deployment workflow remained gated and its deploy job was skipped.
+This audit does not certify the local database, actual ingestion of the consolidated Cricsheet archive or full StatsBomb Open Data checkout, real-world provider coverage, trained/calibrated prediction quality, or public deployment. The production deployment workflow remained gated and its deploy job was skipped.
