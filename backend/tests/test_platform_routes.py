@@ -190,7 +190,9 @@ class PlatformRouteTests(unittest.TestCase):
         cricket_match = Match(sport=Sport.cricket, external_id="cricsheet:coverage-1",
             competition_id=cricket_comp.id, venue_id=cricket_venue.id,
             home_team_id=cricket_home.id, away_team_id=cricket_away.id,
-            scheduled_at=now-timedelta(days=1), status=MatchStatus.completed, result="home")
+            scheduled_at=now-timedelta(days=1), status=MatchStatus.completed, result="home",
+            match_format="ODI", gender="male", team_type="international",
+            balls_per_over=6, scheduled_overs=50)
         football_match = Match(sport=Sport.football, external_id="statsbomb:coverage-1",
             home_team_id=football_home.id, away_team_id=football_away.id,
             scheduled_at=now-timedelta(days=1), status=MatchStatus.completed, result="home")
@@ -230,6 +232,9 @@ class PlatformRouteTests(unittest.TestCase):
         cricket = report["sports"]["cricket"]
         football = report["sports"]["football"]
         self.assertEqual(cricket["matches"]["completed"], 1)
+        self.assertEqual(cricket["match_metadata_breakdown"][0]["match_format"], "ODI")
+        self.assertEqual(cricket["match_metadata_breakdown"][0]["gender"], "male")
+        self.assertEqual(cricket["match_metadata_breakdown"][0]["team_type"], "international")
         self.assertEqual(cricket["structured_data"]["innings"], 1)
         self.assertEqual(cricket["structured_data"]["batting_performances"], 1)
         self.assertEqual(cricket["structured_data"]["bowling_performances"], 1)
