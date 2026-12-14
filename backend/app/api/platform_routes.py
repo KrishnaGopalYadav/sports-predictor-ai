@@ -942,6 +942,23 @@ def data_coverage(db: Session = Depends(get_db), admin: User = Depends(require_a
                 .filter(Match.sport == sport).count())
             matches_with_player_stats = (db.query(func.count(func.distinct(FootballPlayerMatchStat.match_id)))
                 .join(Match, Match.id == FootballPlayerMatchStat.match_id).filter(Match.sport == sport).scalar() or 0)
+            event_records = (db.query(MatchEvent).join(Match, Match.id == MatchEvent.match_id)
+                .filter(Match.sport == sport, MatchEvent.event_type != "delivery").count())
+            matches_with_events = (db.query(func.count(func.distinct(MatchEvent.match_id)))
+                .join(Match, Match.id == MatchEvent.match_id)
+                .filter(Match.sport == sport, MatchEvent.event_type != "delivery").scalar() or 0)
+            completed_matches_with_events = (db.query(func.count(func.distinct(MatchEvent.match_id)))
+                .join(Match, Match.id == MatchEvent.match_id)
+                .filter(Match.sport == sport, Match.status == MatchStatus.completed,
+                        MatchEvent.event_type != "delivery").scalar() or 0)
+            completed_matches_with_xg = (db.query(func.count(func.distinct(FootballMatchStat.match_id)))
+                .join(Match, Match.id == FootballMatchStat.match_id)
+                .filter(Match.sport == sport, Match.status == MatchStatus.completed,
+                        FootballMatchStat.home_xg.isnot(None), FootballMatchStat.away_xg.isnot(None))
+                .scalar() or 0)
+            completed_matches_with_player_stats = (db.query(func.count(func.distinct(FootballPlayerMatchStat.match_id)))
+                .join(Match, Match.id == FootballPlayerMatchStat.match_id)
+                .filter(Match.sport == sport, Match.status == MatchStatus.completed).scalar() or 0)
             structured = {
                 "match_stat_records": match_stats,
                 "matches_with_match_stats": int(matches_with_stats),
@@ -950,6 +967,17 @@ def data_coverage(db: Session = Depends(get_db), admin: User = Depends(require_a
                     .filter(Match.sport == sport, Match.status == MatchStatus.completed).scalar() or 0),
                 "player_match_stat_records": player_stats,
                 "matches_with_player_stats": int(matches_with_player_stats),
+                "completed_matches_with_player_stats": int(completed_matches_with_player_stats),
+                "completed_matches_without_player_stats": max(completed_matches - int(completed_matches_with_player_stats), 0),
+                "completed_match_player_stat_coverage_pct": percentage(int(completed_matches_with_player_stats), completed_matches),
+                "event_records": event_records,
+                "matches_with_events": int(matches_with_events),
+                "completed_matches_with_events": int(completed_matches_with_events),
+                "completed_matches_without_events": max(completed_matches - int(completed_matches_with_events), 0),
+                "completed_match_event_coverage_pct": percentage(int(completed_matches_with_events), completed_matches),
+                "completed_matches_with_xg": int(completed_matches_with_xg),
+                "completed_matches_without_xg": max(completed_matches - int(completed_matches_with_xg), 0),
+                "completed_match_xg_coverage_pct": percentage(int(completed_matches_with_xg), completed_matches),
                 "completed_match_stat_coverage_pct": percentage(
                     int(db.query(func.count(func.distinct(FootballMatchStat.match_id)))
                         .join(Match, Match.id == FootballMatchStat.match_id)
@@ -992,7 +1020,8 @@ def data_coverage(db: Session = Depends(get_db), admin: User = Depends(require_a
         "scope": "Counts and relationships observed in the current database only.",
         "limitations": [
             "Counts do not prove completeness against an external source catalogue.",
-            "Cricket format and gender are not canonical columns in the current normalized match schema.",
+            "Cricket format, gender and team type are source-populated metadata; null values remain unknown.",
+            "Football event and expected-goals coverage is reported separately; missing events are not treated as zero-valued statistics.",
             "Provider identity and sync records describe recorded ingestion, not provider-wide coverage or entitlement.",
             "A missing structured scorecard is reported as missing data; it is not filled with inferred values.",
         ],
