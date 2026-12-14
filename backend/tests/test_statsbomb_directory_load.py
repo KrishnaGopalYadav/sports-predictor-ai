@@ -56,8 +56,9 @@ class StatsBombDirectoryLoadTests(unittest.TestCase):
             (events / "101.json").write_text(json.dumps([event]), encoding="utf-8")
             def session_factory():
                 return Session(self.engine)
+            output = Path(tmp) / "output"
             with patch("app.ingestion.statsbomb.SessionLocal", side_effect=session_factory):
-                result = ingest_directory(root, Path(tmp) / "output", load_db=True)
+                result = ingest_directory(root, output, load_db=True)
             with Session(self.engine) as db:
                 self.assertEqual(db.scalar(select(func.count()).select_from(Match)), 2)
                 self.assertEqual(db.scalar(select(func.count()).select_from(FootballMatchStat)), 2)
@@ -72,6 +73,9 @@ class StatsBombDirectoryLoadTests(unittest.TestCase):
             self.assertEqual(result["coverage"]["seasons"], {"2023/2024": 2})
             self.assertEqual(result["date_range"], {"start": "2024-01-01", "end": "2024-01-02"})
             self.assertIn("statsbomb/open-data", result["source_repository_url"])
+            normalized_lines = (output / "matches.jsonl").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(normalized_lines), 2)
+            self.assertEqual(json.loads(normalized_lines[1])["events_count"], 0)
 
 if __name__ == "__main__":
     unittest.main()
