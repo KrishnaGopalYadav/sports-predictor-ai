@@ -33,6 +33,26 @@ class StatsBombAdapterTests(unittest.TestCase):
         self.assertEqual(item["players"]["Midfielder"]["passes_completed"], 1)
 
 
+    def test_match_without_events_is_valid_but_missing_score_is_not(self):
+        match = {
+            "match_id": 102, "match_date": "2024-01-02",
+            "competition": {"competition_name": "Example League"},
+            "season": {"season_name": "2023/2024"},
+            "home_team": {"home_team_name": "Home FC"},
+            "away_team": {"away_team_name": "Away FC"},
+            "home_score": 0, "away_score": 0,
+        }
+        item = normalize_match(match, [])
+        self.assertEqual(item["events_count"], 0)
+        self.assertEqual(item["players"], {})
+        self.assertEqual(item["result"], "draw")
+
+        missing_score = dict(match)
+        missing_score.pop("home_score")
+        with self.assertRaisesRegex(ValueError, "missing a final score"):
+            normalize_match(missing_score, [])
+
+
 class StatsBombPersistenceTests(unittest.TestCase):
     def setUp(self):
         self.engine = create_engine("sqlite+pysqlite:///:memory:")
