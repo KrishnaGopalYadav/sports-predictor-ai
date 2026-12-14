@@ -5,7 +5,7 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.models import Match, Player, Sport, Team
+from app.models import Match, MatchEvent, Player, Sport, Team
 from app.sports.models import CricketInnings, ExternalIdentity, PlayerTeamAffiliation
 from app.ingestion.cricsheet import (
     insert_player_team_affiliations, normalize_match, validate_match, persist_match,
@@ -158,8 +158,31 @@ class CricsheetPersistenceTests(unittest.TestCase):
         self.assertEqual(self.db.query(CricketInnings).count(), 2)
         self.assertEqual(self.db.query(CricketInnings).filter_by(is_super_over=True).count(), 1)
         self.assertEqual(self.db.query(ExternalIdentity).filter_by(entity_type="player").count(), 2)
+
+        # Simulate an older imported row missing the newly normalized metadata/registry IDs.
+        self.db.query(ExternalIdentity).filter_by(entity_type="player").delete(synchronize_session=False)
+        match.match_format = None
+        match.gender = None
+        match.team_type = None
+        match.balls_per_over = None
+        match.scheduled_overs = None
+        match.match_end_date = None
+        self.db.query(CricketInnings).filter_by(is_super_over=True).update({"is_super_over": False})
+        self.db.commit()
+
         self.assertFalse(persist_match(self.db, item))
+        self.db.commit()
         self.assertEqual(self.db.query(Match).count(), 1)
+        self.assertEqual(match.match_format, "IT20")
+        self.assertEqual(match.gender, "female")
+        self.assertEqual(match.team_type, "international")
+        self.assertEqual(match.balls_per_over, 6)
+        self.assertEqual(match.scheduled_overs, 20)
+        self.assertEqual(match.match_end_date.isoformat(), "2025-01-02")
+        self.assertEqual(self.db.query(CricketInnings).count(), 2)
+        self.assertEqual(self.db.query(CricketInnings).filter_by(is_super_over=True).count(), 1)
+        self.assertEqual(self.db.query(MatchEvent).filter_by(event_type="delivery").count(), 2)
+        self.assertEqual(self.db.query(ExternalIdentity).filter_by(entity_type="player").count(), 2)
 
 
 if __name__ == "__main__":
