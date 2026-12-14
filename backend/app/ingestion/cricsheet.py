@@ -357,7 +357,7 @@ def ingest_archive(archive: Path, output: Path, load_db: bool = False) -> dict[s
     output.mkdir(parents=True, exist_ok=True)
     normalized = output / "matches.jsonl"
     counts = {"files_seen":0,"matches_normalized":0,"matches_loaded":0,
-              "duplicates_skipped":0,"invalid_matches":0,"deliveries":0,"matches_without_deliveries":0}
+              "matches_reconciled":0,"invalid_matches":0,"deliveries":0,"matches_without_deliveries":0}
     issues: dict[str,int] = {}
     coverage = {key: {} for key in ("match_format", "gender", "team_type", "competition", "season")}
     db = SessionLocal() if load_db else None
@@ -381,7 +381,7 @@ def ingest_archive(archive: Path, output: Path, load_db: bool = False) -> dict[s
                 if db is not None:
                     try:
                         inserted = persist_match(db, item); db.commit()
-                        counts["matches_loaded" if inserted else "duplicates_skipped"] += 1
+                        counts["matches_loaded" if inserted else "matches_reconciled"] += 1
                     except Exception:
                         db.rollback(); LOG.exception("Database load failed for %s", filename); raise
     finally:
