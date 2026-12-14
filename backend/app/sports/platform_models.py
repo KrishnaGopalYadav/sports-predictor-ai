@@ -82,6 +82,11 @@ class ResearchDocument(Base):
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     content_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     metadata_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    competition_key: Mapped[str | None] = mapped_column(String(200), index=True)
+    season_key: Mapped[str | None] = mapped_column(String(100), index=True)
+    language: Mapped[str | None] = mapped_column(String(24), index=True)
+    license_status: Mapped[str] = mapped_column(String(24), nullable=False, default="unknown", index=True)
+    reuse_policy: Mapped[str] = mapped_column(String(32), nullable=False, default="metadata_only")
 
 class ResearchChunk(Base):
     __tablename__ = "research_chunks"
@@ -92,6 +97,43 @@ class ResearchChunk(Base):
     embedding_json: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     __table_args__ = (UniqueConstraint("document_id", "chunk_index", name="uq_research_chunk_index"),)
+
+class ResearchDocumentEntity(Base):
+    __tablename__ = "research_document_entities"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    document_id: Mapped[int] = mapped_column(ForeignKey("research_documents.id", ondelete="CASCADE"), nullable=False, index=True)
+    entity_type: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    entity_key: Mapped[str] = mapped_column(String(240), nullable=False, index=True)
+    __table_args__ = (
+        UniqueConstraint("document_id", "entity_type", "entity_key", name="uq_research_document_entity"),
+    )
+
+class ResearchSource(Base):
+    """Admin-approved public feed connector; crawl scope and rights are explicit."""
+    __tablename__ = "research_sources"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    feed_url: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    hostname: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    sport_scope: Mapped[str] = mapped_column(String(30), nullable=False, default="all", index=True)
+    competition_key: Mapped[str | None] = mapped_column(String(200), index=True)
+    season_key: Mapped[str | None] = mapped_column(String(100))
+    language: Mapped[str | None] = mapped_column(String(24))
+    entities_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    terms_url: Mapped[str | None] = mapped_column(Text)
+    license_status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending", index=True)
+    reviewed_by: Mapped[str | None] = mapped_column(String(120))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reuse_policy: Mapped[str] = mapped_column(String(32), nullable=False, default="metadata_only")
+    crawl_interval_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=3600)
+    enabled: Mapped[bool] = mapped_column(default=True, nullable=False, index=True)
+    next_crawl_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    last_crawled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    etag: Mapped[str | None] = mapped_column(String(500))
+    last_modified: Mapped[str | None] = mapped_column(String(200))
+    last_http_status: Mapped[int | None] = mapped_column(Integer)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 class BackgroundJob(Base):
     __tablename__ = "background_jobs"

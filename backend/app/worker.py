@@ -5,6 +5,7 @@ from sqlalchemy import select
 from app.database import SessionLocal
 from app.models import Match, MatchStatus
 from app.sports.platform_models import BackgroundJob, UserNotification
+from app.sports.platform_models import ResearchSource
 
 def _fetch_json(url, token=""):
     headers={"Accept":"application/json"}
@@ -193,6 +194,26 @@ def poll_research(db):
     for document in data.get("documents",[]): results.append(add_research_document(document,db))
     return {"documents_received":len(results)}
 
+def poll_research_sources(db,limit=50):
+    """Queue due, approved feeds; fetching itself runs in the durable job loop."""
+    now=datetime.now(timezone.utc)
+    sources=db.query(ResearchSource).filter(ResearchSource.enabled.is_(True),
+        ResearchSource.license_status=="approved",
+        (ResearchSource.next_crawl_at.is_(None)) | (ResearchSource.next_crawl_at<=now))\
+        .order_by(ResearchSource.next_crawl_at.asc().nullsfirst(),ResearchSource.id.asc())\
+        .limit(max(1,min(int(limit),500))).all()
+    queued=0
+    for source in sources:
+        payload=json.dumps({"source_id":source.id},sort_keys=True)
+        active=db.query(BackgroundJob).filter(BackgroundJob.job_type=="research_source_crawl",
+            BackgroundJob.payload==payload,BackgroundJob.status.in_(["queued","running"])).first()
+        if active: continue
+        db.add(BackgroundJob(job_type="research_source_crawl",payload=payload,status="queued",attempts=0,
+            available_at=now,created_at=now))
+        queued+=1
+    if queued: db.commit()
+    return {"sources_due":len(sources),"jobs_queued":queued}
+
 def refresh_upcoming_predictions(db,sport=None):
     from app.ml.trained_models import predict_with_champion
     query=db.query(Match).filter(Match.status==MatchStatus.scheduled,Match.scheduled_at>=datetime.now(timezone.utc))
@@ -237,6 +258,9 @@ def run_once():
             elif job.job_type=="fixture_sync": poll_fixtures(db,payload.get("sport"))
             elif job.job_type=="live_refresh": poll_live(db,payload.get("sport"))
             elif job.job_type=="research_ingestion": poll_research(db)
+            elif job.job_type=="research_source_crawl":
+                from app.ingestion.research_crawler import crawl_research_source
+                crawl_research_source(db,int(payload["source_id"]))
             elif job.job_type=="pre_match_refresh": refresh_upcoming_predictions(db,payload.get("sport"))
             else: raise RuntimeError(f"unsupported job type: {job.job_type}")
             job.status,job.finished_at,job.last_error="completed",datetime.now(timezone.utc),None; db.commit()
@@ -275,7 +299,10 @@ def main():
         if now>=next_research:
             db=SessionLocal()
             try:
-                try: poll_research(db)
+                try:
+                    if os.getenv("RESEARCH_FEED_URL","").strip(): poll_research(db)
+                    result=poll_research_sources(db)
+                    if result.get("jobs_queued"): print("research source queue:",json.dumps(result),flush=True)
                 except Exception as exc: print("research poll:",str(exc),flush=True)
             finally: db.close()
             next_research=now+research_interval

@@ -19,9 +19,9 @@ The stored in-play forecasts use an experimental transparent heuristic named inp
 
 ## RAG and research
 
-POST /api/v1/research/documents ingests source-attributed text, chunks it, stores provenance and attempts local embeddings through Ollama. Defaults are OLLAMA_EMBEDDING_URL=http://localhost:11434/api/embed and OLLAMA_EMBEDDING_MODEL=nomic-embed-text. POST /api/v1/research/search performs vector cosine retrieval when embeddings are available and lexical fallback otherwise. Both enforce fetched/published as-of cutoffs and return source citations.
+POST /api/v1/research/documents ingests source-attributed text, chunks it, stores provenance and attempts local embeddings through Ollama. Defaults are OLLAMA_EMBEDDING_URL=http://localhost:11434/api/embed and OLLAMA_EMBEDDING_MODEL=nomic-embed-text. POST /api/v1/research/search performs vector cosine retrieval when embeddings are available and lexical fallback otherwise. Research metadata supports generic sport slugs, competition/season, language and entity filters, with fetched/published as-of cutoffs and source citations.
 
-This is a RAG ingestion/retrieval foundation, not an autonomous web crawler. Permitted official/news connectors must fetch and normalize content before ingestion. Production use still needs retrieval recall, citation correctness, freshness, hallucination and abstention evaluations.
+`docs/RAG_CRAWLER.md` documents the admin-approved RSS/Atom source registry and crawl worker. It fetches feed excerpts only, requires recorded terms and explicit approval, respects robots.txt, enforces HTTPS/public-host and same-host controls, and records freshness and crawl status. This is not an unrestricted or exhaustive web crawler. Production still needs a reviewed global source inventory, licensed search/provider connectors, entity resolution, source coverage monitoring, and retrieval/citation/freshness/hallucination/abstention evaluations.
 
 ## Background work and notifications
 
