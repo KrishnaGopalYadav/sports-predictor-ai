@@ -51,6 +51,8 @@ jobs:
         run: alembic history
       - name: Apply sport-specific migrations
         run: alembic upgrade head
+      - name: Verify ORM metadata matches the migrated PostgreSQL schema
+        run: alembic check
       - name: Start API against PostgreSQL
         run: |
           nohup python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/sports-api.log 2>&1 &
