@@ -11,13 +11,14 @@ from statistics import mean
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.models import Match, MatchStatus, Team, Player
+from app.models import Match, MatchStatus, Sport, Team, Player
 from app.sports.models import CricketInnings, FootballMatchStat
 from app.sports.feature_models import FeatureSnapshot
 from app.sports.evidence import evidence_as_of
 
-FEATURE_SET_VERSION = "team-form-v3"
-PREVIOUS_FEATURE_SET_VERSION = "team-form-v2"
+FEATURE_SET_VERSION = "team-form-v4"
+PREVIOUS_FEATURE_SET_VERSION = "team-form-v3"
+SECOND_PREVIOUS_FEATURE_SET_VERSION = "team-form-v2"
 LEGACY_FEATURE_SET_VERSION = "team-form-v1"
 
 
@@ -252,7 +253,10 @@ def _evidence_features(db: Session, target: Match, as_of: datetime, home: Team, 
 def build_match_features(db: Session, match_id: int, lookback: int = 5, feature_set_version: str = FEATURE_SET_VERSION, as_of: datetime | None = None) -> dict:
     if not 1 <= lookback <= 20:
         raise ValueError("lookback must be between 1 and 20")
-    if feature_set_version not in {FEATURE_SET_VERSION, PREVIOUS_FEATURE_SET_VERSION, LEGACY_FEATURE_SET_VERSION}:
+    if feature_set_version not in {
+        FEATURE_SET_VERSION, PREVIOUS_FEATURE_SET_VERSION,
+        SECOND_PREVIOUS_FEATURE_SET_VERSION, LEGACY_FEATURE_SET_VERSION,
+    }:
         raise ValueError("unsupported feature_set_version")
     target = db.get(Match, match_id)
     if target is None:
@@ -267,7 +271,7 @@ def build_match_features(db: Session, match_id: int, lookback: int = 5, feature_
         raise ValueError("as_of cannot be later than the target match scheduled time")
 
     # Critical leakage guard: only completed matches known by the feature as-of time.
-    prior_matches = db.scalars(select(Match).where(
+    prior_query = select(Match).where(
         Match.sport == target.sport,
         Match.status == MatchStatus.completed,
         Match.scheduled_at < cutoff,
@@ -275,7 +279,17 @@ def build_match_features(db: Session, match_id: int, lookback: int = 5, feature_
             Match.home_team_id.in_([home.id, away.id]),
             Match.away_team_id.in_([home.id, away.id]),
         ),
-    ).order_by(Match.scheduled_at.desc())).all()
+    )
+    # v4 keeps cricket form comparisons within the same known format/gender/team class.
+    # Older feature versions retain their original cross-format behavior for champion replay.
+    if feature_set_version == FEATURE_SET_VERSION and target.sport == Sport.cricket:
+        if target.match_format:
+            prior_query = prior_query.where(Match.match_format == target.match_format)
+        if target.gender:
+            prior_query = prior_query.where(Match.gender == target.gender)
+        if target.team_type:
+            prior_query = prior_query.where(Match.team_type == target.team_type)
+    prior_matches = db.scalars(prior_query.order_by(Match.scheduled_at.desc())).all()
 
     home_features, home_sources = _team_features(db, home, prior_matches, lookback, cutoff,
         target.venue_id, target.competition_id)
@@ -294,6 +308,19 @@ def build_match_features(db: Session, match_id: int, lookback: int = 5, feature_
         "leakage_policy": "completed_matches_scheduled_strictly_before_feature_as_of",
     }
     if feature_set_version == FEATURE_SET_VERSION:
+        known = [bool(target.match_format), bool(target.gender), bool(target.team_type)]
+        features["match_context"] = {
+            "match_format": target.match_format,
+            "gender": target.gender,
+            "team_type": target.team_type,
+            "balls_per_over": target.balls_per_over,
+            "scheduled_overs": target.scheduled_overs,
+            "format_known": float(bool(target.match_format)),
+            "gender_known": float(bool(target.gender)),
+            "team_type_known": float(bool(target.team_type)),
+            "metadata_completeness": round(sum(known) / len(known), 6),
+        }
+    if feature_set_version in {FEATURE_SET_VERSION, PREVIOUS_FEATURE_SET_VERSION}:
         evidence_features = _evidence_features(db, target, cutoff, home, away)
         features["context"] = {key: value for key, value in evidence_features.items() if key not in {"evidence_sources", "evidence_as_of"}}
         features["context_evidence"] = evidence_features["evidence_sources"]
