@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.database import Base
 from app.models import Match, MatchStatus, Prediction, Sport, Team
-from app.sports import models as sport_models  # noqa: F401
+import app.sports.models as sport_models  # noqa: F401
 from app.sports import learning_models, feature_models, backtest_models, evidence_models  # noqa: F401
 from app.sports.learning_models import LearningEvent
 from app.ml.post_match_learning import evaluate_completed_match
