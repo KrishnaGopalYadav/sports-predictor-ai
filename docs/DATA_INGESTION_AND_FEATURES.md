@@ -18,7 +18,7 @@ python -m app.ingestion.cricsheet --download --output /app/data/processed/cricsh
 python -m app.ingestion.cricsheet_backfill --output /app/data/cricsheet --load-db
 ```
 
-The manifest reports files seen, normalized/loaded/duplicate/invalid counts, deliveries, matches without deliveries, validation issues, and breakdowns by match format, gender, team type, competition and season. The admin-only `GET /api/v1/data/coverage` endpoint reports persisted database coverage and structured-scorecard coverage; it does not claim source completeness.
+The manifest reports files seen, normalized/loaded/reconciled/invalid counts, deliveries, matches without deliveries, validation issues, and breakdowns by match format, gender, team type, competition and season. The admin-only `GET /api/v1/data/coverage` endpoint reports persisted database coverage and structured-scorecard coverage; it does not claim source completeness.
 
 ## StatsBomb Open Data
 
