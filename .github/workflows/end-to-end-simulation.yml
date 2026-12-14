@@ -53,6 +53,17 @@ jobs:
         run: alembic upgrade head
       - name: Verify ORM metadata matches the migrated PostgreSQL schema
         run: alembic check
+      - name: Verify upgrade from the previous supported revision
+        run: |
+          python - <<'PY'
+          import psycopg
+          with psycopg.connect("postgresql://sports:sports_test@localhost:5432/postgres", autocommit=True) as connection:
+              connection.execute("CREATE DATABASE sports_predictor_upgrade_test")
+          PY
+          export DATABASE_URL=postgresql+psycopg://sports:sports_test@localhost:5432/sports_predictor_upgrade_test
+          alembic upgrade 0014_account_security
+          alembic upgrade head
+          alembic check
       - name: Start API against PostgreSQL
         run: |
           nohup python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/sports-api.log 2>&1 &
