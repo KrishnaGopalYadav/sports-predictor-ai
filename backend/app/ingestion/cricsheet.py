@@ -35,6 +35,9 @@ def normalize_match(filename: str, payload: dict[str, Any]) -> dict[str, Any]:
     if len(teams) != 2 or not dates:
         raise ValueError(f"{filename}: expected two teams and a match date")
     match_date = date.fromisoformat(str(dates[0]))
+    match_end_date = date.fromisoformat(str(dates[-1]))
+    if match_end_date < match_date:
+        raise ValueError(f"{filename}: match end date precedes start date")
     event, outcome = info.get("event") or {}, info.get("outcome") or {}
     deliveries = []
     for innings_no, innings in enumerate(payload.get("innings") or [], start=1):
@@ -46,16 +49,16 @@ def normalize_match(filename: str, payload: dict[str, Any]) -> dict[str, Any]:
     return {
         "source": "cricsheet", "source_file": filename,
         "external_id": f"cricsheet:{Path(filename).stem}", "sport": "cricket",
-        "format": str(info.get("match_type") or "T20").upper(),
+        "format": str(info.get("match_type") or "").upper(),
         "gender": str(info.get("gender") or "").lower() or None,
         "team_type": str(info.get("team_type") or "").lower() or None,
-        "balls_per_over": int(info.get("balls_per_over") or 6),
+        "balls_per_over": int(info["balls_per_over"]) if info.get("balls_per_over") is not None else None,
         "scheduled_overs": int(info["overs"]) if info.get("overs") is not None else None,
         "match_date": match_date.isoformat(),
-        "match_end_date": date.fromisoformat(str(dates[-1])).isoformat(),
+        "match_end_date": match_end_date.isoformat(),
         "scheduled_at": datetime.combine(match_date, time.min, tzinfo=timezone.utc).isoformat(),
         "competition": event.get("name") or "Unknown competition",
-        "season": str(event.get("season") or match_date.year), "venue": info.get("venue"),
+        "season": str(event["season"]) if event.get("season") is not None else None, "venue": info.get("venue"),
         "teams": [str(t) for t in teams], "winner": outcome.get("winner"),
         "result": outcome, "toss": info.get("toss"), "player_rosters": rosters,
         "players": sorted({str(p) for names in rosters.values() for p in (names or [])}),
@@ -74,7 +77,10 @@ def validate_match(item: dict[str, Any]) -> list[str]:
         issues.append("unsupported_gender")
     if item.get("team_type") not in (None, "international", "club"):
         issues.append("unsupported_team_type")
-    if not isinstance(item.get("balls_per_over", 6), int) or item.get("balls_per_over", 6) <= 0:
+    balls_per_over = item.get("balls_per_over")
+    if balls_per_over is not None and (
+        not isinstance(balls_per_over, int) or balls_per_over <= 0
+    ):
         issues.append("invalid_balls_per_over")
     if item.get("scheduled_overs") is not None and (
         not isinstance(item["scheduled_overs"], int) or item["scheduled_overs"] <= 0
@@ -299,9 +305,9 @@ def main() -> None:
     if bool(args.source) == bool(args.download): parser.error("provide exactly one of --source or --download")
     if args.download:
         raw = Path("/app/data/raw/cricsheet"); raw.mkdir(parents=True,exist_ok=True)
-        archive = raw / "t20s_json.zip"
-        request = urllib.request.Request(args.url,headers={"User-Agent":"SportsPredictorAI/0.1 research-ingestion"})
-        with urllib.request.urlopen(request,timeout=120) as response, archive.open("wb") as target:
+        archive = raw / "all_json.zip"
+        request = urllib.request.Request(args.url,headers={"User-Agent":"SportsPredictorAI/0.3 historical-research-ingestion"})
+        with urllib.request.urlopen(request,timeout=300) as response, archive.open("wb") as target:
             shutil.copyfileobj(response,target)
     else:
         archive = args.source.resolve()
