@@ -40,6 +40,8 @@ def backfill_all(output: Path, load_db: bool = False) -> dict[str, Any]:
         "provider": "Cricsheet",
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "archive": archive.name,
+        "source_url": ALL_MATCH_ARCHIVE_URL,
+        "licence": "Open Data Commons Attribution (ODC-BY) 1.0",
         "totals": manifest["counts"],
         "coverage": manifest.get("coverage", {}),
         "validation_issues": manifest.get("validation_issues", {}),
