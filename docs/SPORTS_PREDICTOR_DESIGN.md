@@ -1341,3 +1341,24 @@ A model outputs calibrated distributions for its supported target. The API must 
 The dated country and platform scan, feature-to-roadmap mapping, product differentiators, rights gates, and source links are maintained in [`docs/COMPETITIVE_LANDSCAPE_AND_FEATURE_CATALOG_2026-12-13.md`](COMPETITIVE_LANDSCAPE_AND_FEATURE_CATALOG_2026-12-13.md). It compares representative services across 28+ markets, including global score networks, official federations/leagues, local publishers, broadcasters, and data/prediction vendors. This is a sourced representative scan, not a claim of exhaustive review of every service in every country.
 
 The comparison informs the product design: competition discovery and local coverage; authoritative live state and event timelines; team/player context; calibrated team and player forecasts across pre-match/live/tournament horizons; granular preferences and spoiler-safe alerts; localization; and visible provenance, freshness, uncertainty and forecast history. Rights-bound streaming/audio/highlights, proprietary tracking, paid datasets, and wagering remain gated. Candidate differentiators and rollout order are in the catalog. These capabilities are product scope and roadmap; this documentation does not mean they are already implemented.
+
+
+## Current cricket feature contract — team-form-v4
+
+Following normalized match metadata migration `0016`, the current default feature set is `team-form-v4`.
+
+For cricket targets with known metadata, v4 restricts historical form to completed matches that match the target's:
+- match format (`TEST`, `ODI`, `T20`, `IT20`, `ODM`, `MDM`);
+- gender;
+- team type (`international` or `club`);
+- balls per over (so five-ball and six-ball formats are not mixed).
+
+The feature snapshot also records match format, gender, team type, balls per over, scheduled overs and metadata completeness. Missing source values remain unknown; they are not guessed. If a target lacks one of these fields, v4 filters only on the fields that are known and exposes the missingness in the feature context.
+
+Feature version compatibility is retained:
+- `team-form-v1`: 12-dimensional baseline vector.
+- `team-form-v2`: 25-dimensional venue/competition contextual vector.
+- `team-form-v3`: 42-dimensional evidence-aware vector.
+- `team-form-v4`: 58-dimensional evidence-aware vector with cricket metadata features and format-scoped history.
+
+Existing champion models continue to request their stored feature-set version. A v1/v2/v3 champion is not silently evaluated with v4 features. The new default v4 is a candidate feature contract, not proof of predictive improvement. It must still pass chronological backtesting and calibration against the prior champion and simple baselines before promotion.
