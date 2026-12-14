@@ -305,6 +305,7 @@ def ingest_directory(root: Path, output: Path, load_db: bool = False) -> dict[st
             db.close()
     manifest = {
         "provider": "StatsBomb Open Data",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
         "source_repository_url": "https://github.com/statsbomb/open-data",
         "counts": counts,
         "coverage": coverage,
