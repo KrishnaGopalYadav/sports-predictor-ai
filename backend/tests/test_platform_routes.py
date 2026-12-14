@@ -5,11 +5,12 @@ from datetime import datetime, timezone, timedelta
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from app.database import Base
-from app.models import Match, MatchStatus, Sport, Team, Prediction
+from app.models import Match, MatchStatus, Sport, Team, Prediction, Player, Competition, Venue, MatchEvent
 from app.sports import platform_models  # noqa
-from app.sports.platform_models import LivePredictionSnapshot, BackgroundJob
+from app.sports.platform_models import LivePredictionSnapshot, BackgroundJob, ProviderSync
 from app.sports.platform_models import LivePredictionSnapshot
-from app.api.platform_routes import sync_fixtures, ingest_live_events, get_live_match, add_research_document, search_research, provider_status, create_match_evidence, verify_match_evidence, list_match_evidence, get_evidence_review_queue, resolve_match_evidence, _live_probs
+from app.sports.models import ExternalIdentity, CricketInnings, CricketBattingPerformance, CricketBowlingPerformance, FootballMatchStat, FootballPlayerMatchStat
+from app.api.platform_routes import sync_fixtures, ingest_live_events, get_live_match, add_research_document, search_research, provider_status, data_coverage, create_match_evidence, verify_match_evidence, list_match_evidence, get_evidence_review_queue, resolve_match_evidence, _live_probs
 
 class PlatformRouteTests(unittest.TestCase):
     def setUp(self):
@@ -173,5 +174,73 @@ class PlatformRouteTests(unittest.TestCase):
         self.assertGreater(added["chunks"],0)
         result=search_research({"query":"striker injury training","sport":"football"},self.db)
         self.assertTrue(result["results"]); self.assertEqual(result["results"][0]["source_name"],"Official club")
+
+
+    def test_data_coverage_reports_observed_cricket_and_football_records(self):
+        now = datetime.now(timezone.utc)
+        cricket_home = Team(sport=Sport.cricket, name="Coverage Cricket Home")
+        cricket_away = Team(sport=Sport.cricket, name="Coverage Cricket Away")
+        football_home = Team(sport=Sport.football, name="Coverage Football Home")
+        football_away = Team(sport=Sport.football, name="Coverage Football Away")
+        cricket_comp = Competition(sport=Sport.cricket, name="Coverage ODI", season="2026")
+        cricket_venue = Venue(sport=Sport.cricket, name="Coverage Ground")
+        self.db.add_all([cricket_home, cricket_away, football_home, football_away, cricket_comp, cricket_venue])
+        self.db.flush()
+
+        cricket_match = Match(sport=Sport.cricket, external_id="cricsheet:coverage-1",
+            competition_id=cricket_comp.id, venue_id=cricket_venue.id,
+            home_team_id=cricket_home.id, away_team_id=cricket_away.id,
+            scheduled_at=now-timedelta(days=1), status=MatchStatus.completed, result="home")
+        football_match = Match(sport=Sport.football, external_id="statsbomb:coverage-1",
+            home_team_id=football_home.id, away_team_id=football_away.id,
+            scheduled_at=now-timedelta(days=1), status=MatchStatus.completed, result="home")
+        self.db.add_all([cricket_match, football_match])
+        self.db.flush()
+
+        batter = Player(sport=Sport.cricket, name="Coverage Batter", team_id=cricket_home.id)
+        bowler = Player(sport=Sport.cricket, name="Coverage Bowler", team_id=cricket_away.id)
+        football_player = Player(sport=Sport.football, name="Coverage Footballer", team_id=football_home.id)
+        self.db.add_all([batter, bowler, football_player])
+        self.db.flush()
+
+        innings = CricketInnings(match_id=cricket_match.id, innings_number=1,
+            batting_team_id=cricket_home.id, runs=120, wickets=4, legal_balls=120, extras=5)
+        self.db.add(innings)
+        self.db.flush()
+        self.db.add_all([
+            CricketBattingPerformance(innings_id=innings.id, player_id=batter.id,
+                runs=60, balls_faced=45, fours=6, sixes=2),
+            CricketBowlingPerformance(innings_id=innings.id, player_id=bowler.id,
+                legal_balls=24, runs_conceded=30, wickets=2),
+            MatchEvent(match_id=cricket_match.id, sequence_no=1, event_type="delivery",
+                payload=json.dumps({"over": 0, "ball": 1, "runs": 1})),
+            ExternalIdentity(provider="cricsheet", sport="cricket", entity_type="match",
+                external_id="coverage-1", internal_id=cricket_match.id, created_at=now),
+            ProviderSync(provider="cricsheet", sport="cricket", sync_type="historical_import",
+                status="completed", records_seen=1, records_created=1, records_updated=0,
+                detail="{}", started_at=now, finished_at=now),
+            FootballMatchStat(match_id=football_match.id, home_goals=2, away_goals=1,
+                source_provider="statsbomb"),
+            FootballPlayerMatchStat(match_id=football_match.id, player_id=football_player.id,
+                team_id=football_home.id, minutes_played=90, goals=1),
+        ])
+        self.db.commit()
+
+        report = data_coverage(self.db)
+        cricket = report["sports"]["cricket"]
+        football = report["sports"]["football"]
+        self.assertEqual(cricket["matches"]["completed"], 1)
+        self.assertEqual(cricket["structured_data"]["innings"], 1)
+        self.assertEqual(cricket["structured_data"]["batting_performances"], 1)
+        self.assertEqual(cricket["structured_data"]["bowling_performances"], 1)
+        self.assertEqual(cricket["structured_data"]["delivery_events"], 1)
+        self.assertEqual(cricket["structured_data"]["completed_match_scorecard_coverage_pct"], 100.0)
+        self.assertEqual(cricket["provider_identities"][0]["provider"], "cricsheet")
+        self.assertEqual(cricket["provider_syncs"][0]["records_seen"], 1)
+        self.assertEqual(football["matches"]["completed"], 1)
+        self.assertEqual(football["structured_data"]["match_stat_records"], 1)
+        self.assertEqual(football["structured_data"]["player_match_stat_records"], 1)
+        self.assertEqual(football["structured_data"]["completed_match_stat_coverage_pct"], 100.0)
+        self.assertIn("do not prove completeness", report["limitations"][0])
 
 if __name__=="__main__": unittest.main()

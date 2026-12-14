@@ -2,11 +2,12 @@
 import hashlib, json, math, os, re, urllib.request
 from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, Header, HTTPException
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.sports.evidence import ingest_evidence, verify_evidence, evidence_as_of, evidence_review_queue, resolve_conflicted_evidence
-from app.models import Match, MatchStatus, Sport, Team, Competition, Prediction, Player
-from app.sports.models import CricketInnings, CricketBattingPerformance, CricketBowlingPerformance, FootballMatchStat, FootballPlayerMatchStat
+from app.models import Match, MatchStatus, Sport, Team, Competition, Prediction, Player, MatchEvent, Venue
+from app.sports.models import ExternalIdentity, CricketInnings, CricketBattingPerformance, CricketBowlingPerformance, FootballMatchStat, FootballPlayerMatchStat
 from app.sports.platform_models import ProviderSync, LiveEvent, LiveMatchState, LivePredictionSnapshot, LivePredictionEvaluation, ResearchDocument, ResearchChunk, ResearchDocumentEntity, ResearchSource, BackgroundJob, UserNotification
 from app.ml.live_evaluation import evaluate_live_predictions
 from app.api.auth_routes import require_admin
@@ -868,4 +869,123 @@ def provider_status(db: Session = Depends(get_db), admin: User = Depends(require
         },
         "secrets_exposed": False,
         "note": "Configuration and persisted-data freshness only; this endpoint does not probe or certify provider uptime.",
+    }
+
+
+@router.get("/data/coverage")
+def data_coverage(db: Session = Depends(get_db), admin: User = Depends(require_admin)):
+    """Return observed database coverage; this is not a claim of source completeness."""
+    now = datetime.now(timezone.utc)
+
+    def percentage(numerator: int, denominator: int):
+        return round((numerator / denominator) * 100, 1) if denominator else None
+
+    reports = {}
+    for sport in (Sport.cricket, Sport.football):
+        match_query = db.query(Match).filter(Match.sport == sport)
+        total_matches = match_query.count()
+        completed_matches = match_query.filter(Match.status == MatchStatus.completed).count()
+        with_competition = match_query.filter(Match.competition_id.isnot(None)).count()
+        with_venue = match_query.filter(Match.venue_id.isnot(None)).count()
+        teams = db.query(Team).filter(Team.sport == sport).count()
+        players = db.query(Player).filter(Player.sport == sport).count()
+        competitions = db.query(Competition).filter(Competition.sport == sport).count()
+        venues = db.query(Venue).filter(Venue.sport == sport).count()
+
+        identity_rows = (db.query(ExternalIdentity.provider, ExternalIdentity.entity_type, func.count(ExternalIdentity.id))
+            .filter(ExternalIdentity.sport == sport.value)
+            .group_by(ExternalIdentity.provider, ExternalIdentity.entity_type)
+            .order_by(ExternalIdentity.provider, ExternalIdentity.entity_type).all())
+        sync_rows = (db.query(ProviderSync.provider, ProviderSync.sync_type, ProviderSync.status,
+                              func.count(ProviderSync.id), func.sum(ProviderSync.records_seen),
+                              func.sum(ProviderSync.records_created), func.sum(ProviderSync.records_updated),
+                              func.max(ProviderSync.finished_at))
+            .filter(ProviderSync.sport == sport.value)
+            .group_by(ProviderSync.provider, ProviderSync.sync_type, ProviderSync.status)
+            .order_by(ProviderSync.provider, ProviderSync.sync_type, ProviderSync.status).all())
+
+        structured = {}
+        if sport == Sport.cricket:
+            innings_count = db.query(CricketInnings).join(Match, Match.id == CricketInnings.match_id).filter(Match.sport == sport).count()
+            matches_with_innings = (db.query(func.count(func.distinct(CricketInnings.match_id)))
+                .join(Match, Match.id == CricketInnings.match_id).filter(Match.sport == sport).scalar() or 0)
+            batting_count = (db.query(CricketBattingPerformance).join(CricketInnings, CricketInnings.id == CricketBattingPerformance.innings_id)
+                .join(Match, Match.id == CricketInnings.match_id).filter(Match.sport == sport).count())
+            bowling_count = (db.query(CricketBowlingPerformance).join(CricketInnings, CricketInnings.id == CricketBowlingPerformance.innings_id)
+                .join(Match, Match.id == CricketInnings.match_id).filter(Match.sport == sport).count())
+            delivery_count = (db.query(MatchEvent).join(Match, Match.id == MatchEvent.match_id)
+                .filter(Match.sport == sport, MatchEvent.event_type == "delivery").count())
+            structured = {
+                "innings": innings_count,
+                "matches_with_innings": int(matches_with_innings),
+                "completed_matches_with_innings": (db.query(func.count(func.distinct(CricketInnings.match_id)))
+                    .join(Match, Match.id == CricketInnings.match_id)
+                    .filter(Match.sport == sport, Match.status == MatchStatus.completed).scalar() or 0),
+                "batting_performances": batting_count,
+                "bowling_performances": bowling_count,
+                "delivery_events": delivery_count,
+                "completed_match_scorecard_coverage_pct": percentage(
+                    int(db.query(func.count(func.distinct(CricketInnings.match_id)))
+                        .join(Match, Match.id == CricketInnings.match_id)
+                        .filter(Match.sport == sport, Match.status == MatchStatus.completed).scalar() or 0),
+                    completed_matches),
+            }
+        else:
+            match_stats = db.query(FootballMatchStat).join(Match, Match.id == FootballMatchStat.match_id).filter(Match.sport == sport).count()
+            matches_with_stats = (db.query(func.count(func.distinct(FootballMatchStat.match_id)))
+                .join(Match, Match.id == FootballMatchStat.match_id).filter(Match.sport == sport).scalar() or 0)
+            player_stats = (db.query(FootballPlayerMatchStat).join(Match, Match.id == FootballPlayerMatchStat.match_id)
+                .filter(Match.sport == sport).count())
+            matches_with_player_stats = (db.query(func.count(func.distinct(FootballPlayerMatchStat.match_id)))
+                .join(Match, Match.id == FootballPlayerMatchStat.match_id).filter(Match.sport == sport).scalar() or 0)
+            structured = {
+                "match_stat_records": match_stats,
+                "matches_with_match_stats": int(matches_with_stats),
+                "completed_matches_with_match_stats": (db.query(func.count(func.distinct(FootballMatchStat.match_id)))
+                    .join(Match, Match.id == FootballMatchStat.match_id)
+                    .filter(Match.sport == sport, Match.status == MatchStatus.completed).scalar() or 0),
+                "player_match_stat_records": player_stats,
+                "matches_with_player_stats": int(matches_with_player_stats),
+                "completed_match_stat_coverage_pct": percentage(
+                    int(db.query(func.count(func.distinct(FootballMatchStat.match_id)))
+                        .join(Match, Match.id == FootballMatchStat.match_id)
+                        .filter(Match.sport == sport, Match.status == MatchStatus.completed).scalar() or 0),
+                    completed_matches),
+            }
+
+        reports[sport.value] = {
+            "matches": {
+                "total": total_matches,
+                "scheduled": match_query.filter(Match.status == MatchStatus.scheduled).count(),
+                "live": match_query.filter(Match.status == MatchStatus.live).count(),
+                "completed": completed_matches,
+                "cancelled": match_query.filter(Match.status == MatchStatus.cancelled).count(),
+                "with_competition": with_competition,
+                "with_venue": with_venue,
+                "competition_metadata_coverage_pct": percentage(with_competition, total_matches),
+                "venue_metadata_coverage_pct": percentage(with_venue, total_matches),
+            },
+            "entities": {"teams": teams, "players": players, "competitions": competitions, "venues": venues},
+            "structured_data": structured,
+            "provider_identities": [
+                {"provider": row[0], "entity_type": row[1], "records": int(row[2])} for row in identity_rows
+            ],
+            "provider_syncs": [
+                {"provider": row[0], "sync_type": row[1], "status": row[2], "runs": int(row[3]),
+                 "records_seen": int(row[4] or 0), "records_created": int(row[5] or 0),
+                 "records_updated": int(row[6] or 0), "latest_finished_at": row[7]}
+                for row in sync_rows
+            ],
+        }
+
+    return {
+        "generated_at": now,
+        "sports": reports,
+        "scope": "Counts and relationships observed in the current database only.",
+        "limitations": [
+            "Counts do not prove completeness against an external source catalogue.",
+            "Cricket format and gender are not canonical columns in the current normalized match schema.",
+            "Provider identity and sync records describe recorded ingestion, not provider-wide coverage or entitlement.",
+            "A missing structured scorecard is reported as missing data; it is not filled with inferred values.",
+        ],
     }
