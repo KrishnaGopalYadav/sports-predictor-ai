@@ -173,28 +173,30 @@ class TimeAwareFeatureTests(unittest.TestCase):
         self.db.add_all([home, away, *opponents])
         self.db.flush()
 
-        def cricket_match(opponent, day, match_format="ODI", gender="male", team_type="international"):
+        def cricket_match(opponent, day, match_format="T20", gender="male",
+                          team_type="international", balls_per_over=5):
             row = Match(
                 sport=Sport.cricket, home_team_id=home.id, away_team_id=opponent.id,
                 scheduled_at=datetime(2024, 1, day, tzinfo=timezone.utc),
                 status=MatchStatus.completed, result="home",
                 match_format=match_format, gender=gender, team_type=team_type,
-                balls_per_over=6, scheduled_overs=50 if match_format == "ODI" else 20,
+                balls_per_over=balls_per_over, scheduled_overs=20 if match_format == "T20" else 50,
             )
             self.db.add(row)
             self.db.flush()
             return row
 
         same_format = cricket_match(opponents[0], 1)
-        different_format = cricket_match(opponents[1], 2, match_format="T20")
+        different_format = cricket_match(opponents[1], 2, match_format="ODI", balls_per_over=6)
         different_gender = cricket_match(opponents[2], 3, gender="female")
         different_team_type = cricket_match(opponents[3], 4, team_type="club")
+        different_balls_per_over = cricket_match(opponents[0], 5, balls_per_over=6)
         future = cricket_match(opponents[0], 20)
         target = Match(
             sport=Sport.cricket, home_team_id=home.id, away_team_id=away.id,
             scheduled_at=datetime(2024, 1, 10, tzinfo=timezone.utc),
-            status=MatchStatus.scheduled, match_format="ODI", gender="male",
-            team_type="international", balls_per_over=6, scheduled_overs=50,
+            status=MatchStatus.scheduled, match_format="T20", gender="male",
+            team_type="international", balls_per_over=5, scheduled_overs=20,
         )
         self.db.add(target)
         self.db.commit()
@@ -210,12 +212,13 @@ class TimeAwareFeatureTests(unittest.TestCase):
         self.assertNotIn(different_format.id, current["source_match_ids"])
         self.assertNotIn(different_gender.id, current["source_match_ids"])
         self.assertNotIn(different_team_type.id, current["source_match_ids"])
+        self.assertNotIn(different_balls_per_over.id, current["source_match_ids"])
         self.assertNotIn(future.id, current["source_match_ids"])
 
         previous = build_match_features(self.db, target.id, feature_set_version="team-form-v3")
         self.assertEqual(
             set(previous["source_match_ids"]),
-            {same_format.id, different_format.id, different_gender.id, different_team_type.id},
+            {same_format.id, different_format.id, different_gender.id, different_team_type.id, different_balls_per_over.id},
         )
         self.assertNotIn(future.id, previous["source_match_ids"])
 
