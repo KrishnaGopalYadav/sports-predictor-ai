@@ -39,7 +39,7 @@ services:
       timeout: 5s
       retries: 10
       start_period: 15s
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    command: sh -c "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
 
 
   worker:
@@ -75,7 +75,7 @@ services:
       - ./backend:/app
       - ./data:/app/data
     depends_on:
-      postgres:
+      api:
         condition: service_healthy
     command: python -m app.worker
 

@@ -57,8 +57,8 @@ class NotificationRead(Base):
 class LoginAttempt(Base):
     __tablename__ = "login_attempts"
     id: Mapped[int] = mapped_column(primary_key=True)
-    email_key: Mapped[str] = mapped_column(String(64), nullable=False)
-    ip_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    email_key: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    ip_key: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     window_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -4,7 +4,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from .config import settings
-from .database import Base, engine, get_db
+from .database import get_db
 from . import models  # noqa: F401
 from .sports import learning_models, feature_models, backtest_models, evidence_models, platform_models, model_registry  # noqa: F401
 from . import user_models  # noqa: F401
@@ -32,12 +32,6 @@ app.include_router(auth_api_router)
 app.include_router(user_api_router)
 sport_registry = build_default_registry()
 
-
-@app.on_event("startup")
-def create_legacy_core_tables() -> None:
-    # Existing Phase 0/1 core tables remain bootstrapped here for backwards compatibility.
-    # New sport-specific tables are managed by Alembic: cd backend && alembic upgrade head.
-    Base.metadata.create_all(bind=engine)
 
 
 @app.get("/health")
