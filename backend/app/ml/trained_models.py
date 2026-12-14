@@ -52,6 +52,7 @@ def _vector(features,sport,feature_set_version=FEATURE_SET_VERSION):
         n(metadata.get("format_known")),
         n(metadata.get("gender_known")),
         n(metadata.get("team_type_known")),
+        n(metadata.get("metadata_completeness")),
     ]
 
 def _label(result,sport,home_name=None,away_name=None):
