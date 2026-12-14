@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.database import Base
 from app.models import Match, Player, Sport, Team
-from app.sports.models import ExternalIdentity, PlayerTeamAffiliation
+from app.sports.models import CricketInnings, ExternalIdentity, PlayerTeamAffiliation
 from app.ingestion.cricsheet import (
     insert_player_team_affiliations, normalize_match, validate_match, persist_match,
 )
@@ -52,10 +52,12 @@ class CricsheetNormalizationTests(unittest.TestCase):
         item = normalize_match("match-odi.json", payload)
         self.assertIn("unsupported_match_format", validate_match(item))
 
-    def test_rejects_match_without_deliveries(self):
+    def test_accepts_abandoned_match_without_deliveries(self):
         payload = dict(self.payload, innings=[])
-        item = normalize_match("empty.json", payload)
-        self.assertIn("no_deliveries", validate_match(item))
+        payload["info"] = dict(self.payload["info"], outcome={"result": "no result"})
+        item = normalize_match("abandoned.json", payload)
+        self.assertEqual(item["delivery_count"], 0)
+        self.assertEqual(validate_match(item), [])
 
     def test_rejects_match_with_missing_team(self):
         payload = dict(self.payload)
@@ -122,7 +124,7 @@ class CricsheetPersistenceTests(unittest.TestCase):
         payload = {
             "info": {
                 "match_type": "IT20", "gender": "female", "team_type": "international",
-                "balls_per_over": 6, "overs": 20, "dates": ["2025-01-01"],
+                "balls_per_over": 6, "overs": 20, "dates": ["2025-01-01", "2025-01-02"],
                 "teams": ["Women Alpha", "Women Beta"],
                 "event": {"name": "Women's International Series", "season": "2024/25"},
                 "outcome": {"winner": "Women Alpha"},
@@ -133,6 +135,11 @@ class CricsheetPersistenceTests(unittest.TestCase):
                 "team": "Women Alpha",
                 "overs": [{"over": 0, "deliveries": [
                     {"batter": "A Batter", "bowler": "B Bowler", "runs": {"total": 1, "batter": 1}},
+                ]}],
+            }, {
+                "team": "Women Beta", "super_over": True,
+                "overs": [{"over": 0, "deliveries": [
+                    {"batter": "B Bowler", "bowler": "A Batter", "runs": {"total": 2, "batter": 2}},
                 ]}],
             }],
         }
@@ -147,6 +154,9 @@ class CricsheetPersistenceTests(unittest.TestCase):
         self.assertEqual(match.team_type, "international")
         self.assertEqual(match.balls_per_over, 6)
         self.assertEqual(match.scheduled_overs, 20)
+        self.assertEqual(match.match_end_date.isoformat(), "2025-01-02")
+        self.assertEqual(self.db.query(CricketInnings).count(), 2)
+        self.assertEqual(self.db.query(CricketInnings).filter_by(is_super_over=True).count(), 1)
         self.assertEqual(self.db.query(ExternalIdentity).filter_by(entity_type="player").count(), 2)
         self.assertFalse(persist_match(self.db, item))
         self.assertEqual(self.db.query(Match).count(), 1)
