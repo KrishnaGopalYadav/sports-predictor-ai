@@ -41,6 +41,7 @@ def aggregate_innings(normalized_match: dict) -> list[dict]:
                     bowling[bowler]["wickets"] += 1
         result.append({
             "innings_number": innings_no,
+            "is_super_over": bool(innings.get("super_over", False)),
             "batting_team": innings.get("team"),
             "runs": total_runs, "wickets": wickets, "legal_balls": legal_balls,
             "extras": total_extras,

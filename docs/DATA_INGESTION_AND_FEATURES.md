@@ -1,14 +1,24 @@
 # Historical data ingestion and time-aware features
 
-## Cricsheet T20
+## Cricsheet all-match JSON
 
-The Cricsheet adapter reads JSON members directly from the ZIP archive (it does not extract untrusted archive paths), validates the two-team/T20/date/delivery requirements, writes normalized JSONL plus a manifest, and can persist match, roster, innings, batting, bowling, delivery-event and observed player-team affiliation records.
+The adapter downloads or reads Cricsheet's consolidated `all_json.zip` archive. It reads ZIP members without extracting untrusted archive paths, validates source metadata, and writes normalized JSONL plus an auditable manifest. The normalized fields include match format (`Test`, `ODI`, `T20`, `IT20`, `ODM`, `MDM`), gender, team type, balls per over, scheduled overs, start/end dates, competition and source-provided season. Missing source metadata remains null rather than being guessed.
+
+When `--load-db` is enabled, the adapter persists match metadata, teams, competition/season, venues, player rosters, player registry identities, multi-innings scorecards, batting/bowling performances, delivery events, super-over flags and observed player-team affiliations. Matches with no deliveries (for example, a no-result/abandoned fixture) are retained as match records and counted separately instead of being discarded. Reingestion uses provider-scoped match and player identities to avoid duplicate rows.
+
+The archive includes the matches Cricsheet currently publishes, not all cricket played worldwide. Cricsheet documents withheld/unavailable matches, and archive contents change over time. The data is provided under the Open Data Commons Attribution licence; preserve the required attribution and review licence terms before redistributing derived datasets. See https://cricsheet.org/downloads/ and https://cricsheet.org/licensing/.
 
 ```bash
 cd backend
-python -m app.ingestion.cricsheet --source /path/to/t20s_json.zip --output /app/data/processed/cricsheet
-python -m app.ingestion.cricsheet --source /path/to/t20s_json.zip --output /app/data/processed/cricsheet --load-db
+# Download and normalize the consolidated archive; persist records only when explicitly requested
+python -m app.ingestion.cricsheet --download --output /app/data/processed/cricsheet
+python -m app.ingestion.cricsheet --download --output /app/data/processed/cricsheet --load-db
+
+# Or use the orchestrated backfill and consolidated coverage manifest
+python -m app.ingestion.cricsheet_backfill --output /app/data/cricsheet --load-db
 ```
+
+The manifest reports files seen, normalized/loaded/reconciled/invalid counts, deliveries, matches without deliveries, validation issues, and breakdowns by match format, gender, team type, competition and season. The admin-only `GET /api/v1/data/coverage` endpoint reports persisted database coverage and structured-scorecard coverage; it does not claim source completeness.
 
 ## StatsBomb Open Data
 

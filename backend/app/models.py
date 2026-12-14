@@ -1,8 +1,8 @@
-from datetime import datetime
+from datetime import date, datetime
 from enum import Enum
 from typing import Optional
 
-from sqlalchemy import DateTime, Enum as SAEnum, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Date, DateTime, Enum as SAEnum, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
@@ -68,15 +68,24 @@ class Competition(Base):
 
 class Match(Base):
     __tablename__ = "matches"
+    __table_args__ = (
+        Index("ix_matches_sport_format_gender", "sport", "match_format", "gender"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     sport: Mapped[Sport] = mapped_column(SAEnum(Sport), nullable=False, index=True)
     external_id: Mapped[Optional[str]] = mapped_column(String(200), index=True)
+    match_format: Mapped[Optional[str]] = mapped_column(String(20), index=True)
+    gender: Mapped[Optional[str]] = mapped_column(String(10), index=True)
+    team_type: Mapped[Optional[str]] = mapped_column(String(20))
+    balls_per_over: Mapped[Optional[int]] = mapped_column(Integer)
+    scheduled_overs: Mapped[Optional[int]] = mapped_column(Integer)
     competition_id: Mapped[Optional[int]] = mapped_column(ForeignKey("competitions.id"))
     venue_id: Mapped[Optional[int]] = mapped_column(ForeignKey("venues.id"))
     home_team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"), nullable=False)
     away_team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"), nullable=False)
     scheduled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    match_end_date: Mapped[Optional[date]] = mapped_column(Date)
     status: Mapped[MatchStatus] = mapped_column(SAEnum(MatchStatus), default=MatchStatus.scheduled, index=True)
     result: Mapped[Optional[str]] = mapped_column(Text)
     raw_payload: Mapped[Optional[str]] = mapped_column(Text)

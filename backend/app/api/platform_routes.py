@@ -903,6 +903,10 @@ def data_coverage(db: Session = Depends(get_db), admin: User = Depends(require_a
             .filter(ProviderSync.sport == sport.value)
             .group_by(ProviderSync.provider, ProviderSync.sync_type, ProviderSync.status)
             .order_by(ProviderSync.provider, ProviderSync.sync_type, ProviderSync.status).all())
+        match_metadata_rows = (db.query(Match.match_format, Match.gender, Match.team_type, func.count(Match.id))
+            .filter(Match.sport == sport)
+            .group_by(Match.match_format, Match.gender, Match.team_type)
+            .order_by(Match.match_format, Match.gender, Match.team_type).all())
 
         structured = {}
         if sport == Sport.cricket:
@@ -966,6 +970,10 @@ def data_coverage(db: Session = Depends(get_db), admin: User = Depends(require_a
                 "venue_metadata_coverage_pct": percentage(with_venue, total_matches),
             },
             "entities": {"teams": teams, "players": players, "competitions": competitions, "venues": venues},
+            "match_metadata_breakdown": [
+                {"match_format": row[0], "gender": row[1], "team_type": row[2], "matches": int(row[3])}
+                for row in match_metadata_rows
+            ],
             "structured_data": structured,
             "provider_identities": [
                 {"provider": row[0], "entity_type": row[1], "records": int(row[2])} for row in identity_rows

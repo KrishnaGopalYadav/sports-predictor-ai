@@ -46,6 +46,7 @@ export default function Operations(){
       <span>{d.entities.teams} teams · {d.entities.players} players · {d.entities.competitions} competitions · {d.entities.venues} venues</span>
       <span>{sport==="cricket"?d.structured_data.innings+" innings · "+d.structured_data.batting_performances+" batting · "+d.structured_data.bowling_performances+" bowling · "+d.structured_data.delivery_events+" deliveries":d.structured_data.match_stat_records+" match stat rows · "+d.structured_data.player_match_stat_records+" player stat rows"}</span>
       <small>Completed-match structured-data coverage: {pct===null?"Not measurable":pct+"%"} · Competition metadata: {d.matches.competition_metadata_coverage_pct===null?"N/A":d.matches.competition_metadata_coverage_pct+"%"} · Venue metadata: {d.matches.venue_metadata_coverage_pct===null?"N/A":d.matches.venue_metadata_coverage_pct+"%"}</small>
+      {sport==="cricket"&&<small>Format / gender / team type: {d.match_metadata_breakdown.map(x=>(x.match_format||"Unknown")+"/"+(x.gender||"Unknown")+"/"+(x.team_type||"Unknown")+": "+x.matches).join(" · ")||"No classified cricket matches yet"}</small>}
       {d.provider_syncs.length>0&&<small>Provider syncs: {d.provider_syncs.map(x=>x.provider+"/"+x.sync_type+" "+x.status+": "+x.runs+" runs, "+x.records_seen+" records").join(" · ")}</small>}
      </article>})}
      <small className="muted">{coverage.limitations.join(" ")}</small>
