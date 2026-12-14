@@ -9,7 +9,8 @@ from app.models import Match, MatchStatus, Sport, Team, Prediction, Player, Comp
 from app.sports import platform_models  # noqa
 from app.sports.platform_models import LivePredictionSnapshot, BackgroundJob, ProviderSync
 from app.sports.platform_models import LivePredictionSnapshot
-from app.sports.models import ExternalIdentity, CricketInnings, CricketBattingPerformance, CricketBowlingPerformance, FootballMatchStat, FootballPlayerMatchStat\nfrom app.api.platform_routes import sync_fixtures, ingest_live_events, get_live_match, add_research_document, search_research, provider_status, data_coverage, create_match_evidence, verify_match_evidence, list_match_evidence, get_evidence_review_queue, resolve_match_evidence, _live_probs
+from app.sports.models import ExternalIdentity, CricketInnings, CricketBattingPerformance, CricketBowlingPerformance, FootballMatchStat, FootballPlayerMatchStat
+from app.api.platform_routes import sync_fixtures, ingest_live_events, get_live_match, add_research_document, search_research, provider_status, data_coverage, create_match_evidence, verify_match_evidence, list_match_evidence, get_evidence_review_queue, resolve_match_evidence, _live_probs
 
 class PlatformRouteTests(unittest.TestCase):
     def setUp(self):
