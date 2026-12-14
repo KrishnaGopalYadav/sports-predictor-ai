@@ -175,8 +175,6 @@ class PlatformRouteTests(unittest.TestCase):
         result=search_research({"query":"striker injury training","sport":"football"},self.db)
         self.assertTrue(result["results"]); self.assertEqual(result["results"][0]["source_name"],"Official club")
 
-if __name__=="__main__": unittest.main()
-
 
     def test_data_coverage_reports_observed_cricket_and_football_records(self):
         now = datetime.now(timezone.utc)
@@ -244,3 +242,5 @@ if __name__=="__main__": unittest.main()
         self.assertEqual(football["structured_data"]["player_match_stat_records"], 1)
         self.assertEqual(football["structured_data"]["completed_match_stat_coverage_pct"], 100.0)
         self.assertIn("do not prove completeness", report["limitations"][0])
+
+if __name__=="__main__": unittest.main()
