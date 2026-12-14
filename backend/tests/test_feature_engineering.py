@@ -91,12 +91,12 @@ class TimeAwareFeatureTests(unittest.TestCase):
 
     def test_legacy_feature_version_can_be_rebuilt_without_overwriting_v2(self):
         legacy = build_match_features(self.db, self.target.id, feature_set_version="team-form-v1")
-        current = build_match_features(self.db, self.target.id, feature_set_version="team-form-v2")
+        current = build_match_features(self.db, self.target.id, feature_set_version="team-form-v4")
         self.assertEqual(legacy["feature_set_version"], "team-form-v1")
-        self.assertEqual(current["feature_set_version"], "team-form-v2")
+        self.assertEqual(current["feature_set_version"], "team-form-v4")
         rows = self.db.scalars(select(FeatureSnapshot).where(
             FeatureSnapshot.match_id == self.target.id)).all()
-        self.assertEqual({row.feature_set_version for row in rows}, {"team-form-v1", "team-form-v2"})
+        self.assertEqual({row.feature_set_version for row in rows}, {"team-form-v1", "team-form-v4"})
 
     def test_v3_uses_only_verified_evidence_available_at_prediction_time(self):
         now=datetime.now(timezone.utc)
@@ -159,6 +159,65 @@ class TimeAwareFeatureTests(unittest.TestCase):
     def test_invalid_lookback_is_rejected(self):
         with self.assertRaises(ValueError):
             build_match_features(self.db, self.target.id, lookback=0)
+
+
+    def test_v4_cricket_history_is_scoped_by_format_gender_and_team_type(self):
+        home = Team(sport=Sport.cricket, name="Format Home")
+        away = Team(sport=Sport.cricket, name="Format Away")
+        opponents = [
+            Team(sport=Sport.cricket, name="Format Opponent ODI"),
+            Team(sport=Sport.cricket, name="Format Opponent T20"),
+            Team(sport=Sport.cricket, name="Format Opponent Women"),
+            Team(sport=Sport.cricket, name="Format Opponent Club"),
+        ]
+        self.db.add_all([home, away, *opponents])
+        self.db.flush()
+
+        def cricket_match(opponent, day, match_format="ODI", gender="male", team_type="international"):
+            row = Match(
+                sport=Sport.cricket, home_team_id=home.id, away_team_id=opponent.id,
+                scheduled_at=datetime(2024, 1, day, tzinfo=timezone.utc),
+                status=MatchStatus.completed, result="home",
+                match_format=match_format, gender=gender, team_type=team_type,
+                balls_per_over=6, scheduled_overs=50 if match_format == "ODI" else 20,
+            )
+            self.db.add(row)
+            self.db.flush()
+            return row
+
+        same_format = cricket_match(opponents[0], 1)
+        different_format = cricket_match(opponents[1], 2, match_format="T20")
+        different_gender = cricket_match(opponents[2], 3, gender="female")
+        different_team_type = cricket_match(opponents[3], 4, team_type="club")
+        future = cricket_match(opponents[0], 20)
+        target = Match(
+            sport=Sport.cricket, home_team_id=home.id, away_team_id=away.id,
+            scheduled_at=datetime(2024, 1, 10, tzinfo=timezone.utc),
+            status=MatchStatus.scheduled, match_format="ODI", gender="male",
+            team_type="international", balls_per_over=6, scheduled_overs=50,
+        )
+        self.db.add(target)
+        self.db.commit()
+
+        current = build_match_features(self.db, target.id)
+        self.assertEqual(current["source_match_ids"], [same_format.id])
+        self.assertEqual(current["home"]["matches_used"], 1)
+        self.assertEqual(current["away"]["matches_used"], 0)
+        self.assertEqual(current["match_context"]["match_format"], "ODI")
+        self.assertEqual(current["match_context"]["gender"], "male")
+        self.assertEqual(current["match_context"]["team_type"], "international")
+        self.assertEqual(current["match_context"]["metadata_completeness"], 1.0)
+        self.assertNotIn(different_format.id, current["source_match_ids"])
+        self.assertNotIn(different_gender.id, current["source_match_ids"])
+        self.assertNotIn(different_team_type.id, current["source_match_ids"])
+        self.assertNotIn(future.id, current["source_match_ids"])
+
+        previous = build_match_features(self.db, target.id, feature_set_version="team-form-v3")
+        self.assertEqual(
+            set(previous["source_match_ids"]),
+            {same_format.id, different_format.id, different_gender.id, different_team_type.id},
+        )
+        self.assertNotIn(future.id, previous["source_match_ids"])
 
 
 if __name__ == "__main__":
