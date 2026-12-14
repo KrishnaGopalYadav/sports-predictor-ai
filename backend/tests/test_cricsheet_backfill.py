@@ -53,6 +53,8 @@ class CricsheetAllArchiveBackfillTests(unittest.TestCase):
                 report = backfill_all(root / "output", load_db=False)
 
             self.assertEqual(report["archive"], "all_json.zip")
+            self.assertEqual(report["source_url"], ALL_MATCH_ARCHIVE_URL)
+            self.assertIn("ODC-BY", report["licence"])
             self.assertEqual(report["totals"]["matches_normalized"], 2)
             self.assertEqual(report["totals"]["matches_without_deliveries"], 1)
             self.assertEqual(report["coverage"]["match_format"], {"MDM": 1, "ODI": 1})
