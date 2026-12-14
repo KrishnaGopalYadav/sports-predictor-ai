@@ -52,6 +52,7 @@ def normalize_match(filename: str, payload: dict[str, Any]) -> dict[str, Any]:
         "balls_per_over": int(info.get("balls_per_over") or 6),
         "scheduled_overs": int(info["overs"]) if info.get("overs") is not None else None,
         "match_date": match_date.isoformat(),
+        "match_end_date": date.fromisoformat(str(dates[-1])).isoformat(),
         "scheduled_at": datetime.combine(match_date, time.min, tzinfo=timezone.utc).isoformat(),
         "competition": event.get("name") or "Unknown competition",
         "season": str(event.get("season") or match_date.year), "venue": info.get("venue"),
@@ -67,7 +68,6 @@ def validate_match(item: dict[str, Any]) -> list[str]:
     issues = []
     if len(item.get("teams", [])) != 2: issues.append("team_count_not_two")
     if item.get("winner") and item["winner"] not in item.get("teams", []): issues.append("winner_not_in_teams")
-    if item.get("delivery_count", 0) <= 0: issues.append("no_deliveries")
     if item.get("format", "").upper() not in {"T20", "IT20", "ODI", "ODM", "TEST", "MDM"}:
         issues.append("unsupported_match_format")
     if item.get("gender") not in (None, "male", "female"):
@@ -186,8 +186,10 @@ def persist_match(db: Session, item: dict[str, Any]) -> bool:
         venue_id = venue.id
     match = Match(sport=Sport.cricket, external_id=item["external_id"],
         competition_id=competition.id, venue_id=venue_id, home_team_id=home.id, away_team_id=away.id,
-        scheduled_at=datetime.fromisoformat(item["scheduled_at"]), status=MatchStatus.completed,
-        match_format=item.get("format"), gender=item.get("gender"), team_type=item.get("team_type"),
+        scheduled_at=datetime.fromisoformat(item["scheduled_at"]),
+        match_end_date=date.fromisoformat(item["match_end_date"]) if item.get("match_end_date") else None,
+        status=MatchStatus.completed, match_format=item.get("format"),
+        gender=item.get("gender"), team_type=item.get("team_type"),
         balls_per_over=item.get("balls_per_over"), scheduled_overs=item.get("scheduled_overs"),
         result=str(item.get("winner") or json.dumps(item.get("result") or {})),
         raw_payload=json.dumps({k:v for k,v in item.items() if k not in {"deliveries","player_rosters"}}, default=str))
@@ -227,8 +229,8 @@ def persist_match(db: Session, item: dict[str, Any]) -> bool:
         if batting_team_id is None:
             continue
         innings_row = CricketInnings(match_id=match.id,
-            innings_number=innings_data["innings_number"], batting_team_id=batting_team_id,
-            runs=innings_data["runs"], wickets=innings_data["wickets"],
+            innings_number=innings_data["innings_number"], is_super_over=innings_data.get("is_super_over", False),
+            batting_team_id=batting_team_id, runs=innings_data["runs"], wickets=innings_data["wickets"],
             legal_balls=innings_data["legal_balls"], extras=innings_data["extras"])
         db.add(innings_row); db.flush()
         for player_name, stats in innings_data["batting"].items():
@@ -248,7 +250,7 @@ def ingest_archive(archive: Path, output: Path, load_db: bool = False) -> dict[s
     output.mkdir(parents=True, exist_ok=True)
     normalized = output / "matches.jsonl"
     counts = {"files_seen":0,"matches_normalized":0,"matches_loaded":0,
-              "duplicates_skipped":0,"invalid_matches":0,"deliveries":0}
+              "duplicates_skipped":0,"invalid_matches":0,"deliveries":0,"matches_without_deliveries":0}
     issues: dict[str,int] = {}
     coverage = {key: {} for key in ("match_format", "gender", "team_type", "competition", "season")}
     db = SessionLocal() if load_db else None
@@ -264,6 +266,8 @@ def ingest_archive(archive: Path, output: Path, load_db: bool = False) -> dict[s
                 if found: counts["invalid_matches"] += 1; continue
                 target.write(json.dumps(item, separators=(",",":"), default=str) + "\n")
                 counts["matches_normalized"] += 1; counts["deliveries"] += item["delivery_count"]
+                if item["delivery_count"] == 0:
+                    counts["matches_without_deliveries"] += 1
                 for key in coverage:
                     value = str(item.get(key) or "unknown")
                     coverage[key][value] = coverage[key].get(value, 0) + 1
