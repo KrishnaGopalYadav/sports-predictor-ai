@@ -20,8 +20,22 @@ def normalize_match(match: dict[str, Any], events: list[dict[str, Any]]) -> dict
     away = match.get("away_team", {}).get("away_team_name")
     if not home or not away:
         raise ValueError("StatsBomb match is missing home or away team")
-    home_goals = int(match.get("home_score", 0))
-    away_goals = int(match.get("away_score", 0))
+    if match.get("match_id") is None:
+        raise ValueError("StatsBomb match is missing match_id")
+    if match.get("home_score") is None or match.get("away_score") is None:
+        raise ValueError("StatsBomb completed match is missing a final score")
+    home_goals = int(match["home_score"])
+    away_goals = int(match["away_score"])
+    if home_goals < 0 or away_goals < 0:
+        raise ValueError("StatsBomb final scores cannot be negative")
+    match_date = str(match.get("match_date") or "")
+    if not match_date:
+        raise ValueError("StatsBomb match is missing match_date")
+    datetime.fromisoformat(match_date)
+    if events is None:
+        events = []
+    if not isinstance(events, list):
+        raise ValueError("StatsBomb events must be a JSON list")
     players: dict[str, dict[str, Any]] = {}
     team_xg: dict[str, float] = {}
     for event in events:
@@ -60,7 +74,7 @@ def normalize_match(match: dict[str, Any], events: list[dict[str, Any]]) -> dict
     return {
         "provider": "statsbomb_open_data", "sport": "football",
         "external_id": str(match["match_id"]),
-        "match_date": match.get("match_date"),
+        "match_date": match_date,
         "competition": (match.get("competition") or {}).get("competition_name"),
         "season": str((match.get("season") or {}).get("season_name", "")),
         "home_team": home, "away_team": away,
@@ -210,24 +224,68 @@ def ingest_directory(root: Path, output: Path, load_db: bool = False) -> dict[st
         raise ValueError("expected StatsBomb Open Data layout: data/matches and data/events")
     output.mkdir(parents=True, exist_ok=True)
     normalized = output / "matches.jsonl"
-    counts = {"matches_seen": 0, "matches_normalized": 0, "matches_loaded": 0, "duplicates_skipped": 0, "missing_events": 0, "invalid": 0}
+    counts = {
+        "matches_seen": 0, "matches_normalized": 0, "matches_loaded": 0,
+        "duplicates_skipped": 0, "missing_events": 0, "matches_with_events": 0,
+        "matches_without_events": 0, "events": 0, "player_stat_rows": 0, "invalid": 0,
+    }
+    coverage = {key: {} for key in ("competitions", "seasons", "competition_seasons", "teams")}
+    match_dates: list[str] = []
     db = SessionLocal() if load_db else None
     try:
         with normalized.open("w", encoding="utf-8") as target:
             for match_file in sorted(matches_root.glob("*/*.json")):
-                for match in json.loads(match_file.read_text(encoding="utf-8")):
+                try:
+                    matches = json.loads(match_file.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    counts["invalid"] += 1
+                    continue
+                if not isinstance(matches, list):
+                    counts["invalid"] += 1
+                    continue
+                for match in matches:
                     counts["matches_seen"] += 1
-                    event_file = events_root / f"{match['match_id']}.json"
-                    if not event_file.exists():
-                        counts["missing_events"] += 1
+                    provider_match_id = match.get("match_id") if isinstance(match, dict) else None
+                    if provider_match_id is None or not str(provider_match_id).isdigit():
+                        counts["invalid"] += 1
                         continue
+                    event_file = events_root / f"{provider_match_id}.json"
+                    if event_file.exists():
+                        try:
+                            events = json.loads(event_file.read_text(encoding="utf-8"))
+                        except (OSError, json.JSONDecodeError):
+                            counts["invalid"] += 1
+                            continue
+                    else:
+                        counts["missing_events"] += 1
+                        events = []
                     try:
-                        item = normalize_match(match, json.loads(event_file.read_text(encoding="utf-8")))
+                        item = normalize_match(match, events)
                     except (KeyError, TypeError, ValueError):
                         counts["invalid"] += 1
                         continue
-                    target.write(json.dumps(item, separators=(",", ":")) + "\n")
+
+                    target.write(json.dumps(item, separators=(",", ":"), default=str) + "\\n")
                     counts["matches_normalized"] += 1
+                    counts["events"] += item["events_count"]
+                    counts["player_stat_rows"] += len(item["players"])
+                    if item["events_count"]:
+                        counts["matches_with_events"] += 1
+                    else:
+                        counts["matches_without_events"] += 1
+
+                    competition = str(item.get("competition") or "unknown")
+                    season = str(item.get("season") or "unknown")
+                    for key, value in (
+                        ("competitions", competition),
+                        ("seasons", season),
+                        ("competition_seasons", f"{competition} / {season}"),
+                    ):
+                        coverage[key][value] = coverage[key].get(value, 0) + 1
+                    for team_name in (item["home_team"], item["away_team"]):
+                        coverage["teams"][team_name] = coverage["teams"].get(team_name, 0) + 1
+                    match_dates.append(item["match_date"])
+
                     if db is not None:
                         try:
                             inserted = persist_match(db, item)
@@ -239,10 +297,23 @@ def ingest_directory(root: Path, output: Path, load_db: bool = False) -> dict[st
     finally:
         if db is not None:
             db.close()
-    manifest = {"provider": "StatsBomb Open Data", "counts": counts,
-                "database_loaded": load_db,
-                "normalized_file": str(normalized),
-                "notice": "Respect StatsBomb Open Data terms and attribution; this adapter is for permitted research use."}
+    manifest = {
+        "provider": "StatsBomb Open Data",
+        "source_repository_url": "https://github.com/statsbomb/open-data",
+        "counts": counts,
+        "coverage": coverage,
+        "date_range": {
+            "start": min(match_dates) if match_dates else None,
+            "end": max(match_dates) if match_dates else None,
+        },
+        "database_loaded": load_db,
+        "normalized_file": str(normalized),
+        "notice": (
+            "Use the official StatsBomb Open Data repository and follow its current "
+            "licence, attribution and reuse terms. This adapter does not download data "
+            "or imply rights to non-public StatsBomb feeds."
+        ),
+    }
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return manifest
 
