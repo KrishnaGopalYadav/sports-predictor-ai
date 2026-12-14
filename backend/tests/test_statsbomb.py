@@ -46,6 +46,17 @@ class StatsBombAdapterTests(unittest.TestCase):
         self.assertEqual(item["events_count"], 0)
         self.assertEqual(item["players"], {})
         self.assertEqual(item["result"], "draw")
+        self.assertIsNone(item["home_xg"])
+        self.assertIsNone(item["away_xg"])
+
+        pass_event = {
+            "type": {"name": "Pass"},
+            "team": {"name": "Home FC"},
+            "player": {"id": 501, "name": "Passer"},
+        }
+        eventful = normalize_match(match, [pass_event])
+        self.assertEqual(eventful["home_xg"], 0.0)
+        self.assertEqual(eventful["away_xg"], 0.0)
 
         missing_score = dict(match)
         missing_score.pop("home_score")
