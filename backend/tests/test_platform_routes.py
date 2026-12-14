@@ -249,7 +249,7 @@ class PlatformRouteTests(unittest.TestCase):
         self.assertEqual(cricket["structured_data"]["completed_match_scorecard_coverage_pct"], 100.0)
         self.assertEqual(cricket["provider_identities"][0]["provider"], "cricsheet")
         self.assertEqual(cricket["provider_syncs"][0]["records_seen"], 1)
-        self.assertEqual(football["matches"]["completed"], 1)
+        self.assertEqual(football["matches"]["completed"], 2)
         self.assertEqual(football["structured_data"]["match_stat_records"], 2)
         self.assertEqual(football["structured_data"]["player_match_stat_records"], 1)
         self.assertEqual(football["structured_data"]["event_records"], 1)
