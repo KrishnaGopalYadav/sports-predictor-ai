@@ -3,7 +3,7 @@
 These tables intentionally complement, rather than overload, generic MatchEvent payloads.
 """
 from datetime import datetime
-from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from app.database import Base
 
