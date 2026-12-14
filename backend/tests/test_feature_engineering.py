@@ -8,7 +8,7 @@ from app.database import Base
 from app.models import Match, MatchStatus, Sport, Team, Venue, Competition
 from app.ml.feature_engineering import build_match_features
 from app.sports.evidence import ingest_evidence, verify_evidence
-from app.sports import models as sport_models  # noqa: F401
+import app.sports.models as sport_models  # noqa: F401
 from app.sports.feature_models import FeatureSnapshot
 
 
