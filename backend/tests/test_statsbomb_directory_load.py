@@ -73,6 +73,7 @@ class StatsBombDirectoryLoadTests(unittest.TestCase):
             self.assertEqual(result["coverage"]["seasons"], {"2023/2024": 2})
             self.assertEqual(result["date_range"], {"start": "2024-01-01", "end": "2024-01-02"})
             self.assertIn("statsbomb/open-data", result["source_repository_url"])
+            self.assertTrue(result["generated_at"])
             normalized_lines = (output / "matches.jsonl").read_text(encoding="utf-8").splitlines()
             self.assertEqual(len(normalized_lines), 2)
             self.assertEqual(json.loads(normalized_lines[1])["events_count"], 0)
