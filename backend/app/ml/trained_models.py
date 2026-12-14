@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from app.models import Match, MatchStatus, Team
 from app.sports.feature_models import FeatureSnapshot
 from app.sports.model_registry import ModelVersion
-from app.ml.feature_engineering import build_match_features, FEATURE_SET_VERSION, PREVIOUS_FEATURE_SET_VERSION, LEGACY_FEATURE_SET_VERSION
+from app.ml.feature_engineering import build_match_features, FEATURE_SET_VERSION, PREVIOUS_FEATURE_SET_VERSION, SECOND_PREVIOUS_FEATURE_SET_VERSION, LEGACY_FEATURE_SET_VERSION
 
 def _vector(features,sport,feature_set_version=FEATURE_SET_VERSION):
     h,a=features["home"],features["away"]; scale=200.0 if sport=="cricket" else 3.0
@@ -26,7 +26,7 @@ def _vector(features,sport,feature_set_version=FEATURE_SET_VERSION):
         return contextual
     context=features.get("context") or {}
     ncontext=lambda key: n(context.get(key))
-    return contextual+[
+    evidence_vector = contextual+[
         ncontext("home_absence_score"),ncontext("away_absence_score"),
         ncontext("home_absence_score")-ncontext("away_absence_score"),
         ncontext("home_availability_coverage"),ncontext("away_availability_coverage"),
@@ -36,6 +36,22 @@ def _vector(features,sport,feature_set_version=FEATURE_SET_VERSION):
         ncontext("toss_winner_home"),ncontext("toss_decision_bat"),
         ncontext("home_lineup_known"),ncontext("away_lineup_known"),
         ncontext("weather_known"),ncontext("toss_known"),
+    ]
+    if feature_set_version==PREVIOUS_FEATURE_SET_VERSION:
+        return evidence_vector
+    metadata=features.get("match_context") or {}
+    match_format=str(metadata.get("match_format") or "").upper()
+    gender=str(metadata.get("gender") or "").lower()
+    team_type=str(metadata.get("team_type") or "").lower()
+    format_vector=[1.0 if match_format==value else 0.0 for value in ("TEST","ODI","T20","IT20","ODM","MDM")]
+    gender_vector=[1.0 if gender==value else 0.0 for value in ("male","female")]
+    team_type_vector=[1.0 if team_type==value else 0.0 for value in ("international","club")]
+    return evidence_vector+format_vector+gender_vector+team_type_vector+[
+        n(metadata.get("balls_per_over"))/6.0,
+        n(metadata.get("scheduled_overs"))/50.0,
+        n(metadata.get("format_known")),
+        n(metadata.get("gender_known")),
+        n(metadata.get("team_type_known")),
     ]
 
 def _label(result,sport,home_name=None,away_name=None):
