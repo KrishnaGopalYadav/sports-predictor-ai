@@ -26,6 +26,7 @@ class CricketInnings(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     match_id: Mapped[int] = mapped_column(ForeignKey("matches.id", ondelete="CASCADE"), nullable=False, index=True)
     innings_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    is_super_over: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     batting_team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"), nullable=False)
     runs: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     wickets: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
