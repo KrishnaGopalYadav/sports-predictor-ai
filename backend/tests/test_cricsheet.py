@@ -5,10 +5,10 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.models import Player, Sport, Team
-from app.sports.models import PlayerTeamAffiliation
+from app.models import Match, Player, Sport, Team
+from app.sports.models import ExternalIdentity, PlayerTeamAffiliation
 from app.ingestion.cricsheet import (
-    insert_player_team_affiliations, normalize_match, validate_match,
+    insert_player_team_affiliations, normalize_match, validate_match, persist_match,
 )
 
 
@@ -106,6 +106,50 @@ class CricsheetAffiliationPersistenceTests(unittest.TestCase):
         self.db.commit()
         count = self.db.scalar(select(func.count()).select_from(PlayerTeamAffiliation))
         self.assertEqual(count, 1)
+
+
+class CricsheetPersistenceTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = create_engine("sqlite+pysqlite:///:memory:")
+        Base.metadata.create_all(self.engine)
+        self.db = Session(self.engine)
+
+    def tearDown(self):
+        self.db.close()
+        self.engine.dispose()
+
+    def test_persists_extended_match_metadata_and_registry_player_ids(self):
+        payload = {
+            "info": {
+                "match_type": "IT20", "gender": "female", "team_type": "international",
+                "balls_per_over": 6, "overs": 20, "dates": ["2025-01-01"],
+                "teams": ["Women Alpha", "Women Beta"],
+                "event": {"name": "Women's International Series", "season": "2024/25"},
+                "outcome": {"winner": "Women Alpha"},
+                "players": {"Women Alpha": ["A Batter"], "Women Beta": ["B Bowler"]},
+                "registry": {"people": {"A Batter": "a1b2c3d4", "B Bowler": "b1c2d3e4"}},
+            },
+            "innings": [{
+                "team": "Women Alpha",
+                "overs": [{"over": 0, "deliveries": [
+                    {"batter": "A Batter", "bowler": "B Bowler", "runs": {"total": 1, "batter": 1}},
+                ]}],
+            }],
+        }
+        item = normalize_match("registry-match-1.json", payload)
+        self.assertEqual(validate_match(item), [])
+        self.assertTrue(persist_match(self.db, item))
+        self.db.commit()
+
+        match = self.db.query(Match).one()
+        self.assertEqual(match.match_format, "IT20")
+        self.assertEqual(match.gender, "female")
+        self.assertEqual(match.team_type, "international")
+        self.assertEqual(match.balls_per_over, 6)
+        self.assertEqual(match.scheduled_overs, 20)
+        self.assertEqual(self.db.query(ExternalIdentity).filter_by(entity_type="player").count(), 2)
+        self.assertFalse(persist_match(self.db, item))
+        self.assertEqual(self.db.query(Match).count(), 1)
 
 
 if __name__ == "__main__":
