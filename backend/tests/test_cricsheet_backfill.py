@@ -29,8 +29,18 @@ class CricsheetAllArchiveBackfillTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / "source.zip"
+            no_play = {
+                "info": {
+                    "match_type": "ODI", "gender": "male", "team_type": "international",
+                    "dates": ["2024-08-02"], "teams": ["Gamma", "Delta"],
+                    "event": {"name": "No Result ODI"},
+                    "outcome": {"result": "no result"},
+                },
+                "innings": [],
+            }
             with zipfile.ZipFile(source, "w") as archive:
                 archive.writestr("match-001.json", json.dumps(payload))
+                archive.writestr("match-002.json", json.dumps(no_play))
 
             def fake_download(name, url, destination):
                 self.assertEqual(url, ALL_MATCH_ARCHIVE_URL)
@@ -43,10 +53,11 @@ class CricsheetAllArchiveBackfillTests(unittest.TestCase):
                 report = backfill_all(root / "output", load_db=False)
 
             self.assertEqual(report["archive"], "all_json.zip")
-            self.assertEqual(report["totals"]["matches_normalized"], 1)
-            self.assertEqual(report["coverage"]["match_format"], {"MDM": 1})
-            self.assertEqual(report["coverage"]["gender"], {"female": 1})
-            self.assertEqual(report["coverage"]["team_type"], {"club": 1})
+            self.assertEqual(report["totals"]["matches_normalized"], 2)
+            self.assertEqual(report["totals"]["matches_without_deliveries"], 1)
+            self.assertEqual(report["coverage"]["match_format"], {"MDM": 1, "ODI": 1})
+            self.assertEqual(report["coverage"]["gender"], {"female": 1, "male": 1})
+            self.assertEqual(report["coverage"]["team_type"], {"club": 1, "international": 1})
             self.assertTrue((root / "output" / "backfill_manifest.json").exists())
 
 
