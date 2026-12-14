@@ -22,7 +22,11 @@ The manifest reports files seen, normalized/loaded/reconciled/invalid counts, de
 
 ## StatsBomb Open Data
 
-The StatsBomb adapter accepts a local Open Data checkout with `data/matches` and `data/events`. It normalizes completed matches, player event aggregates, expected goals and raw event payloads. With `--load-db`, it persists match, team, competition, venue, player, match-event, football match-stat and football player-match-stat records. Provider-scoped external identities make repeat imports idempotent.
+The StatsBomb adapter accepts a local Open Data checkout with `data/matches` and `data/events`. It validates match IDs, dates and final scores; normalizes competition/season coverage, player event aggregates, expected goals and raw event payloads; and writes a manifest with match counts, event completeness, teams, competitions, seasons and date range.
+
+A valid completed match is retained even when its event JSON file is absent. The result and goals are persisted in `FootballMatchStat`, while missing player/event statistics remain absent rather than being fabricated. The manifest separately counts missing event files and matches without events. Missing final scores are rejected instead of silently converted to 0–0.
+
+With `--load-db`, it persists match, team, competition, venue, player, match-event, football match-stat and football player-match-stat records. Provider-scoped external identities make repeat imports idempotent. The manifest records the official StatsBomb Open Data repository URL and reminds operators to follow its current licence and attribution terms.
 
 ```bash
 cd backend
@@ -30,7 +34,7 @@ python -m app.ingestion.statsbomb --source /path/to/StatsBomb --output /app/data
 python -m app.ingestion.statsbomb --source /path/to/StatsBomb --output /app/data/processed/statsbomb --load-db
 ```
 
-Respect the StatsBomb Open Data licence and attribution requirements. No commercial feed or live-data provider is implied by these local adapters.
+This adapter does not download the repository, imply rights to non-public StatsBomb feeds or provide live data. The admin data-coverage endpoint reports persisted football match and player-stat counts; the ingestion manifest provides the local source-checkout coverage breakdown.
 
 ## Time-aware feature snapshots
 
