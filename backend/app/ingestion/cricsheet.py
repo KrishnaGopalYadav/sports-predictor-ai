@@ -46,14 +46,19 @@ def normalize_match(filename: str, payload: dict[str, Any]) -> dict[str, Any]:
     return {
         "source": "cricsheet", "source_file": filename,
         "external_id": f"cricsheet:{Path(filename).stem}", "sport": "cricket",
-        "format": str(info.get("match_type") or "T20"),
+        "format": str(info.get("match_type") or "T20").upper(),
+        "gender": str(info.get("gender") or "").lower() or None,
+        "team_type": str(info.get("team_type") or "").lower() or None,
+        "balls_per_over": int(info.get("balls_per_over") or 6),
+        "scheduled_overs": int(info["overs"]) if info.get("overs") is not None else None,
         "match_date": match_date.isoformat(),
         "scheduled_at": datetime.combine(match_date, time.min, tzinfo=timezone.utc).isoformat(),
-        "competition": event.get("name") or "Unknown T20 competition",
-        "season": str(match_date.year), "venue": info.get("venue"),
+        "competition": event.get("name") or "Unknown competition",
+        "season": str(event.get("season") or match_date.year), "venue": info.get("venue"),
         "teams": [str(t) for t in teams], "winner": outcome.get("winner"),
         "result": outcome, "toss": info.get("toss"), "player_rosters": rosters,
         "players": sorted({str(p) for names in rosters.values() for p in (names or [])}),
+        "player_registry": (info.get("registry") or {}).get("people") or {},
         "deliveries": deliveries, "delivery_count": len(deliveries), "raw_info": info,
         "raw_innings": payload.get("innings") or [],
     }
@@ -63,7 +68,18 @@ def validate_match(item: dict[str, Any]) -> list[str]:
     if len(item.get("teams", [])) != 2: issues.append("team_count_not_two")
     if item.get("winner") and item["winner"] not in item.get("teams", []): issues.append("winner_not_in_teams")
     if item.get("delivery_count", 0) <= 0: issues.append("no_deliveries")
-    if item.get("format", "").upper() not in {"T20", "ODI", "TEST"}: issues.append("unsupported_match_format")
+    if item.get("format", "").upper() not in {"T20", "IT20", "ODI", "ODM", "TEST", "MDM"}:
+        issues.append("unsupported_match_format")
+    if item.get("gender") not in (None, "male", "female"):
+        issues.append("unsupported_gender")
+    if item.get("team_type") not in (None, "international", "club"):
+        issues.append("unsupported_team_type")
+    if not isinstance(item.get("balls_per_over", 6), int) or item.get("balls_per_over", 6) <= 0:
+        issues.append("invalid_balls_per_over")
+    if item.get("scheduled_overs") is not None and (
+        not isinstance(item["scheduled_overs"], int) or item["scheduled_overs"] <= 0
+    ):
+        issues.append("invalid_scheduled_overs")
     return issues
 
 def get_or_create_team(db: Session, name: str) -> Team:
@@ -71,6 +87,43 @@ def get_or_create_team(db: Session, name: str) -> Team:
     if team is None:
         team = Team(sport=Sport.cricket, name=name); db.add(team); db.flush()
     return team
+
+
+def get_or_create_player(db: Session, name: str, team_id: int | None = None,
+                         registry_id: str | None = None) -> Player:
+    """Resolve Cricsheet's stable person ID first, with a legacy name fallback."""
+    identity = None
+    if registry_id:
+        identity = db.scalar(select(ExternalIdentity).where(
+            ExternalIdentity.provider == "cricsheet",
+            ExternalIdentity.sport == "cricket",
+            ExternalIdentity.entity_type == "player",
+            ExternalIdentity.external_id == registry_id,
+        ))
+        if identity:
+            player = db.get(Player, identity.internal_id)
+            if player is not None:
+                return player
+
+    query = select(Player).where(Player.sport == Sport.cricket, Player.name == name)
+    if team_id is not None:
+        query = query.where((Player.team_id == team_id) | (Player.team_id.is_(None)))
+    player = db.scalar(query.limit(1))
+    if player is None:
+        player = Player(sport=Sport.cricket, name=name, team_id=team_id)
+        db.add(player)
+        db.flush()
+    elif player.team_id is None and team_id is not None:
+        player.team_id = team_id
+
+    if registry_id:
+        if identity is None:
+            db.add(ExternalIdentity(provider="cricsheet", sport="cricket", entity_type="player",
+                                    external_id=registry_id, internal_id=player.id))
+        else:
+            identity.internal_id = player.id
+        db.flush()
+    return player
 
 
 def insert_player_team_affiliations(db: Session, rows: list[dict[str, Any]]) -> int:
@@ -134,19 +187,25 @@ def persist_match(db: Session, item: dict[str, Any]) -> bool:
     match = Match(sport=Sport.cricket, external_id=item["external_id"],
         competition_id=competition.id, venue_id=venue_id, home_team_id=home.id, away_team_id=away.id,
         scheduled_at=datetime.fromisoformat(item["scheduled_at"]), status=MatchStatus.completed,
+        match_format=item.get("format"), gender=item.get("gender"), team_type=item.get("team_type"),
+        balls_per_over=item.get("balls_per_over"), scheduled_overs=item.get("scheduled_overs"),
         result=str(item.get("winner") or json.dumps(item.get("result") or {})),
         raw_payload=json.dumps({k:v for k,v in item.items() if k not in {"deliveries","player_rosters"}}, default=str))
     db.add(match); db.flush()
     db.add(ExternalIdentity(provider="cricsheet", sport="cricket", entity_type="match",
                             external_id=provider_id, internal_id=match.id))
-    player_ids = {}
-    for name in item.get("players", []):
-        player = db.scalar(select(Player).where(Player.sport == Sport.cricket, Player.name == name))
-        if player is None:
-            player = Player(sport=Sport.cricket, name=name)
-            db.add(player); db.flush()
-        player_ids[name] = player.id
     team_ids = {name: get_or_create_team(db, name).id for name in item["teams"]}
+    player_ids = {}
+    registry = item.get("player_registry") or {}
+    for team_name, names in (item.get("player_rosters") or {}).items():
+        team_id = team_ids.get(team_name)
+        for name in names or []:
+            player = get_or_create_player(db, str(name), team_id, registry.get(str(name)))
+            player_ids[str(name)] = player.id
+    for name in item.get("players", []):
+        if name not in player_ids:
+            player = get_or_create_player(db, name, None, registry.get(name))
+            player_ids[name] = player.id
     match_time = datetime.fromisoformat(item["scheduled_at"])
     affiliation_rows = []
     for team_name, names in (item.get("player_rosters") or {}).items():
