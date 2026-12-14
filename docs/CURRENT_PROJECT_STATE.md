@@ -6,7 +6,7 @@ This is a remote GitHub audit. It does not claim access to the owner's Mac, Dock
 
 Repository: `KrishnaGopalYadav/sports-predictor-ai`
 Default branch: `main`
-Audited main SHA: `c3c37b98439f8e535b8f8261d0f265187328e7ef`
+Audited main SHA: `2dc05138644a93aafb3e82fa3ae6dc6864dac3e3`
 Audit date: 2026-12-14
 
 ## Current repository state
@@ -19,33 +19,27 @@ The README positions the product as a private research/validation system, not a 
 
 - PR #29 — rights-aware multi-sport research crawler: merged 2026-12-13. Adds approved RSS/Atom source registry, controlled crawling, excerpt-only storage, source metadata and migration `0015_research_source_catalog`.
 - PR #28 — global sports platform design/scale plan: merged 2026-12-13.
-- PR #27 — Alembic metadata/model monitoring fix: open and draft at audit time. Its branch has now been reconciled with latest main (details below); do not merge until the new CI run and review complete.
-- PR #30 — this audit document: open. Backend tests and end-to-end simulation passed for its current head at the time of this update.
+- PR #27 — Alembic metadata/model monitoring fix: merged 2026-12-14 after fresh PostgreSQL, `alembic check`, previous-revision upgrade, API startup, backend and end-to-end validation.
+- PR #30 — current project state audit: merged 2026-12-14.
+- PR #31 — admin data coverage diagnostics API and Operations UI: merged 2026-12-14 after backend tests and end-to-end simulation.
+- PR #32 — consolidated Cricsheet all-match ingestion and normalized cricket metadata: merged 2026-12-14 after 103 backend tests and PostgreSQL end-to-end validation.
+- PRs #24–#29 are also merged; #29 provides the rights-aware research crawler.
 - PRs #24–#26 are merged and include accounts/RBAC, admin env forwarding and browser auth/security hardening.
 
-## PR #27 — reconciliation and remaining validation
+## PR #27 — completed
 
-Original branch head: `0c146041b4e35e766220a8e33d93df3c6d862639`.
-Original merge base: `7fb7b95edfef09709c2ff99db127e86cbe8d9830`.
-It was 8 commits ahead and 2 behind main.
+PR #27 was reconciled with main using a non-force merge commit and an expected-head update, then validated and squash-merged. Its changes:
+- Import model-registry metadata into Alembic.
+- Register model-monitoring ORM metadata consistently.
+- Align login-attempt indexes.
+- Remove implicit `Base.metadata.create_all()` from API startup.
+- Run `alembic upgrade head` before API startup in Compose and make worker startup wait for API health.
 
-The two main-only commits changed README, platform release routes/models, worker, research crawler, migration 0015 and documentation. None of those paths overlapped PR #27's seven changed files. I constructed a merge commit preserving the full main tree and applying the seven PR branch file blobs, with both histories as parents. The branch update used an expected-head check (no force push).
-
-New reconciled head: `f79ddc1c902bb7af3abf3ee4f2182236db40a91a`.
-Compare now reports 9 commits ahead, 0 behind, with the original seven-file PR diff retained. The PR is still open/draft. GitHub Actions for the new reconciled head had not yet appeared at the time of the check.
-
-PR #27 changes:
-- Imports `model_registry` in Alembic's metadata environment.
-- Declares `ModelMonitoringSnapshot` with the model registry metadata rather than a duplicate ORM table declaration.
-- Adds ORM indexes matching the login-attempt indexes already present in migration 0014.
-- Removes startup `Base.metadata.create_all()`.
-- Runs `alembic upgrade head` before API startup in Compose and makes worker startup wait for healthy API.
-
-These changes address real issues, but require successful CI on the reconciled head, an explicit `alembic check`, fresh database and prior-revision upgrade validation. The worker dependency ordering and API migration-first behavior also need a startup test.
+The PR's end-to-end workflow now runs both `alembic upgrade head` and `alembic check` on a fresh PostgreSQL database, plus a separate upgrade from revision `0014_account_security` to head. Both metadata checks passed. The user's populated local/staging database was not touched.
 
 ## Branch reconciliation inventory
 
-The following is a remote branch comparison against current main. Ahead/behind counts are Git commit graph counts, not proof of unique useful product work. PR ownership and each branch's unique diff still need review before cherry-picking or deleting.
+The following is the initial remote branch comparison against the pre-PR31/32 main baseline. Ahead/behind counts are Git commit graph counts, not proof of unique useful product work; several feature branches were squash-merged and therefore retain old commit ancestry. The branches `feature/data-coverage-diagnostics` and `feature/cricsheet-all-match-archive` have since been merged through PRs #31 and #32. Do not cherry-pick their historical branches.
 
 | Branch | Ahead | Behind | Status |
 |---|---:|---:|---|
@@ -83,54 +77,51 @@ The branches already behind main with no unique commits in the comparison are ca
 
 ## CI evidence
 
-Latest main runs at `c3c37b98439f8e535b8f8261d0f265187328e7ef`:
-- Backend tests: completed, success.
-- End-to-end simulation: completed, success.
+PR #32 head `af44aedfa54c4bca450195640ac04ea7bfe209ec` passed 103 backend tests and the complete end-to-end simulation, including migration to `0016`, `alembic check`, upgrade from `0014`, API startup, backend/ingestion tests, prediction/evaluation smoke tests, frontend production build, Compose and platform configuration. The merge commit on main is `2dc05138644a93aafb3e82fa3ae6dc6864dac3e3`; its post-merge CI was still running at the time of this update.
 
-The PR #27 original head had backend and end-to-end workflow runs reported successful. Its reconciled merge head is awaiting new workflow results.
+The deployment workflow `web-deploy.yml` was triggered by the main push but its deploy job was **skipped** because `ENABLE_PRODUCTION_DEPLOY` is not set to `true`. No production deployment was performed. Deployment remains explicitly deferred.
 
-PR #30's current head had backend tests and end-to-end simulation completed successfully. CI is evidence for tested commits only; it does not certify the owner's local/staging database, real provider coverage or prediction quality.
+CI evidence is commit-specific; it does not certify the owner's local/staging database, actual full-archive ingestion, real provider coverage or prediction quality.
 
-The end-to-end workflow runs `alembic history`, `alembic upgrade head`, starts the API against disposable PostgreSQL, runs backend tests, smoke-tests baseline prediction/evaluation APIs, builds the frontend, validates Compose and checks platform configuration. It does **not** currently run `alembic check`.
+The end-to-end workflow now runs `alembic history`, `alembic upgrade head`, `alembic check`, a separate upgrade from `0014_account_security` to head, API startup against disposable PostgreSQL, backend/ingestion tests, prediction/evaluation smoke tests, frontend production build, Compose and platform configuration validation.
 
 ## Migration and metadata findings
 
 Main contains migrations through:
 - `0014_account_security`
 - `0015_research_source_catalog`
+- `0016_cricket_match_metadata`
 
 The migration graph includes two `0011` revisions (live prediction evaluations and model monitoring) joined by `0012_merge_live_eval_monitoring`. Migration `0015_research_source_catalog` descends from `0014_account_security`.
 
-Main's `backend/migrations/env.py` did not import `app.sports.model_registry`, while the application did. `backend/app/sports/monitoring_models.py` separately declared `ModelMonitoringSnapshot`. This is the metadata issue addressed by PR #27.
+PR #27 fixed the metadata gap: Alembic imports the model registry and the monitoring model is registered consistently. API startup no longer invokes `Base.metadata.create_all()`; Compose runs migrations before serving requests and worker startup waits for API health.
 
-Main's `backend/app/main.py` still invoked `Base.metadata.create_all(bind=engine)` at startup. PR #27 removes this fallback and adds migration-first Compose startup. Validate the combined changes before merge.
-
-Migration `0015` adds columns/indexes to `research_documents`, creates `research_document_entities` and `research_sources`. Its upgrade assumes `research_documents` already exists. Test this on a fresh database and from the supported prior revision. No database was modified during this audit.
+Migration `0015` adds research-source catalog structures. Migration `0016_cricket_match_metadata` adds nullable match format, gender, team type, balls-per-over, scheduled overs and match end date fields, plus a super-over flag on cricket innings and supporting indexes. The migration is tested on a fresh PostgreSQL database and from revision `0014_account_security` through head, with `alembic check` passing after both paths. No populated user database was modified.
 
 ## Data and provider coverage
 
-Existing project documentation states:
-- Cricket: Cricsheet Test/ODI/T20 JSON backfill and structured innings/batting/bowling/delivery persistence are available. Coverage is not all world cricket; correction reconciliation and complete player career histories remain gaps.
+Current repository state:
+- Cricket: PR #32 replaces the three-archive T20/ODI/Test backfill with Cricsheet's consolidated `all_json.zip` adapter. It normalizes `TEST`, `ODI`, `T20`, `IT20`, `ODM`, `MDM`, source-provided gender/team type, balls-per-over, scheduled overs, source-provided season and multi-day end date. It preserves multi-innings/super-over metadata, accepts valid no-delivery/no-result matches, stores player registry identities and reconciles previously imported records idempotently. The archive is licensed ODC-BY 1.0 and does not represent all world cricket; Cricsheet documents withheld/unavailable matches.
+- Cricket coverage: the admin-only `GET /api/v1/data/coverage` reports persisted match/scorecard/format/gender coverage. The Operations UI displays those counts. This is database coverage, not source-wide completeness.
 - Football: StatsBomb Open Data import supports selected competitions/seasons from a local checkout/export; it is not a comprehensive fixture or live-data provider.
 - Sportmonks/provider-normalized sync seams exist, but actual coverage depends on credentials, entitlements, configured competitions and adapter mapping.
 - Research: PR #29 provides an approved-feed crawler foundation, not an unrestricted crawler or complete global source inventory.
-- In-play forecast code is documented as experimental heuristic output, not trained/calibrated production probabilities.
-- The existing model trainer is a small chronological team-form baseline; broader calibration, segment evaluation, player models and sufficient prospective data remain necessary.
+- In-play forecast code remains experimental heuristic output, not trained/calibrated production probabilities. The existing trainer remains a small chronological team-form baseline; broader calibration, segment evaluation, player models and sufficient prospective data remain necessary.
 
-No live database counts, fixture coverage totals, source freshness, real provider sync success or prediction metrics were available from the remote repository audit.
+PR #32's synthetic archive fixture validates the consolidated ZIP pipeline; the 151 MB published archive has **not** been downloaded or ingested into the owner's populated database in this session. No live database counts, fixture coverage totals, source freshness, real provider sync success or prediction metrics are currently certified.
 
 ## Immediate next steps
 
-1. Wait for PR #27 CI on the reconciled head; add explicit `alembic check` to the disposable PostgreSQL validation and review any metadata diffs.
-2. Verify a backup and inspect actual local/staging Alembic revisions read-only. Do not run migration against populated DB until revision and backup are verified.
-3. Validate fresh DB, supported previous revision to head, API startup, worker startup and model metadata on disposable PostgreSQL.
-4. Review unique changes on diverged branches and map each to merged/open PRs; retain only still-useful work.
-5. Measure cricket/football source coverage, duplicate/rejected records, competition/season/gender/format coverage and fixture freshness from actual provider/database data.
-6. Validate leakage-safe features and pre-match baselines using chronological holdouts; report log loss, Brier score and calibration by sport/competition/format.
-7. Complete provider-backed live ingestion and safe stale-feed behavior; never substitute synthetic scores.
+1. Verify a backup and inspect the actual local PostgreSQL revision/data read-only. The connected Railway workspace did not expose a configured Sports Predictor service/database. Do not migrate the user's populated database until backup and revision are verified.
+2. Download the official Cricsheet all-match archive in a controlled local/staging environment, run the new ingestion in dry-run/manifest mode, review rejected records and license attribution, then load only after backup verification.
+3. Measure actual cricket/football database coverage, source identities, competition/season/gender/format coverage, structured-scorecard gaps and fixture freshness.
+4. Expand football historical source coverage beyond selected StatsBomb Open Data competitions and validate provider licensing/entitlements.
+5. Use normalized format/gender/team-type fields in time-aware cricket feature pipelines and evaluate format-specific baselines.
+6. Validate leakage-safe cricket/football baselines with chronological holdouts; report log loss, Brier score and calibration by sport/competition/format.
+7. Complete provider-backed fixture/live ingestion and safe stale-feed behavior; no real provider feed has been certified in this audit.
 8. Complete RAG citation/freshness evaluation and user-facing workflows using real records.
 9. Run backup/restore, security, frontend, end-to-end and private prospective validation before release.
 
 ## Explicit non-claims
 
-This audit does not certify the local or Railway database, claim all divergent branches contain unique unmerged features, certify real-world source coverage, claim trained/calibrated prediction quality, or approve public deployment.
+This audit does not certify the local database, actual ingestion of the consolidated Cricsheet archive, real-world provider coverage, trained/calibrated prediction quality, or public deployment. The production deployment workflow remained gated and its deploy job was skipped.

@@ -6,7 +6,10 @@ This document is the implementation source of truth for the private research pro
 
 | Capability | Current state | Completion requirement |
 |---|---|---|
-| Match calendar | Match table and provider historical imports exist; calendar API now lists persisted records | Automated future fixture discovery/sync, competition filters, coverage/freshness monitoring, UI calendar |
+| Cricket historical acquisition | Consolidated Cricsheet all-match ZIP adapter; normalized Test/ODI/T20/IT20/ODM/MDM, gender/team type, multi-day dates, super-overs, no-delivery matches, player registry identities and idempotent reconciliation | Run the full published archive against a verified database backup; reconcile source gaps/withheld matches and prove actual database coverage |
+| Data coverage diagnostics | Admin-only `GET /api/v1/data/coverage` plus Operations UI for cricket/football counts, structured scorecard coverage, metadata breakdown and provider provenance | Run against actual populated database; add source-catalogue coverage and provider freshness checks |
+| Database/migration reliability | Alembic metadata registered; migration-first startup; migrations through `0016`; CI checks fresh PostgreSQL and upgrade from `0014` with `alembic check` | Verify real local/staging database revision, backup/restore and safe rollout before applying migrations |
+| Match calendar | Match table and provider historical imports exist; calendar API lists persisted records | Automated future fixture discovery/sync, competition filters, freshness monitoring and complete calendar UI |
 | Live match ingestion | Generic MatchEvent storage and live status enum exist | Provider adapters, polling/webhooks, idempotent event ingestion, reconciliation, live-state projections |
 | In-play predictions | No verified live prediction engine | Sport-specific state-aware models, probability snapshots after material events, calibration and latency monitoring |
 | RAG | Document ingestion/chunking, optional Ollama embeddings, lexical fallback, cited as-of retrieval/answers, and admin-approved RSS/Atom excerpt crawling exist | Source inventory and rights review by market/sport/tournament, licensed search/provider connectors, canonical entity resolution, scaled vector/lexical index, retrieval/citation/freshness/abstention evaluation |
@@ -15,10 +18,19 @@ This document is the implementation source of truth for the private research pro
 | Learning | Post-match scoring and offline governance primitives exist | Automated ingestion/evaluation/training, champion/challenger execution, approval/promotion and rollback |
 | Research agent | Admin-governed feed registration and crawl jobs plus manual claim review exist | Broader approved source discovery, source ranking, multilingual extraction, structured claim verification/expiry, provider/entity reconciliation and coverage monitoring |
 | Background jobs | Not a complete production worker system | Scheduler, queue, retries, idempotency, dead-letter handling and operational visibility |
-| Product UI | Single-page research dashboard | Separate pages for fixtures, match centre, live centre, player profiles, RAG/research, model lab and data health |
+| Product UI | Single-page research dashboard with admin Operations data-coverage diagnostics | Separate pages for fixtures, match centre, live centre, player profiles, RAG/research, model lab and complete data health |
 | Notifications | Software update metadata only | Match alerts, lineup changes, live probability movement and post-match reports |
 | Platform support | Web/PWA/Capacitor/Tauri scaffolding | Native builds, device QA, signed updater validation and accessibility |
-| Reliability/security | Basic CI, Docker, PostgreSQL and migrations | Auth/authorization, rate limits, secrets, observability, backups, restore drills and security tests |
+| Reliability/security | Auth/RBAC foundations, PostgreSQL migrations, migration-first startup, CI and Docker validation | Rate limits, full observability, verified backups/restore drills, operational runbooks and security tests |
+
+## Verified implementation batch — 14 December 2026
+
+- PR #27 merged: Alembic metadata consistency, removal of implicit table creation, migration-first Compose startup and worker ordering. CI validates `alembic upgrade head` plus `alembic check` on fresh PostgreSQL and a separate upgrade from `0014_account_security`.
+- PR #31 merged: admin-only persisted data coverage endpoint and Operations UI.
+- PR #32 merged: consolidated Cricsheet all-match archive adapter, migration `0016`, normalized cricket metadata, player registry IDs, super-over and no-delivery handling, idempotent reconciliation and source-attributed coverage manifests.
+- PR #32 passed 103 backend tests and the PostgreSQL end-to-end workflow, including fresh and prior-revision migration checks, API startup, ingestion tests, prediction/evaluation smoke tests and frontend production build.
+- The archive pipeline has been tested with synthetic ZIP fixtures. The published full archive has not yet been downloaded or ingested into the owner's populated database; actual source/database coverage remains unverified.
+- Production deployment remains deferred. The production website workflow is gated by `ENABLE_PRODUCTION_DEPLOY`; its deploy job was skipped.
 
 ## Required architecture
 
