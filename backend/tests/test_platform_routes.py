@@ -196,7 +196,10 @@ class PlatformRouteTests(unittest.TestCase):
         football_match = Match(sport=Sport.football, external_id="statsbomb:coverage-1",
             home_team_id=football_home.id, away_team_id=football_away.id,
             scheduled_at=now-timedelta(days=1), status=MatchStatus.completed, result="home")
-        self.db.add_all([cricket_match, football_match])
+        football_no_events = Match(sport=Sport.football, external_id="statsbomb:coverage-2",
+            home_team_id=football_home.id, away_team_id=football_away.id,
+            scheduled_at=now-timedelta(days=2), status=MatchStatus.completed, result="draw")
+        self.db.add_all([cricket_match, football_match, football_no_events])
         self.db.flush()
 
         batter = Player(sport=Sport.cricket, name="Coverage Batter", team_id=cricket_home.id)
@@ -222,7 +225,11 @@ class PlatformRouteTests(unittest.TestCase):
                 status="completed", records_seen=1, records_created=1, records_updated=0,
                 detail="{}", started_at=now, finished_at=now),
             FootballMatchStat(match_id=football_match.id, home_goals=2, away_goals=1,
-                source_provider="statsbomb"),
+                home_xg=1.4, away_xg=0.5, source_provider="statsbomb"),
+            FootballMatchStat(match_id=football_no_events.id, home_goals=0, away_goals=0,
+                home_xg=None, away_xg=None, source_provider="statsbomb"),
+            MatchEvent(match_id=football_match.id, sequence_no=1, event_type="Shot",
+                payload=json.dumps({"type": "Shot", "statsbomb_xg": 0.8})),
             FootballPlayerMatchStat(match_id=football_match.id, player_id=football_player.id,
                 team_id=football_home.id, minutes_played=90, goals=1),
         ])
@@ -243,8 +250,16 @@ class PlatformRouteTests(unittest.TestCase):
         self.assertEqual(cricket["provider_identities"][0]["provider"], "cricsheet")
         self.assertEqual(cricket["provider_syncs"][0]["records_seen"], 1)
         self.assertEqual(football["matches"]["completed"], 1)
-        self.assertEqual(football["structured_data"]["match_stat_records"], 1)
+        self.assertEqual(football["structured_data"]["match_stat_records"], 2)
         self.assertEqual(football["structured_data"]["player_match_stat_records"], 1)
+        self.assertEqual(football["structured_data"]["event_records"], 1)
+        self.assertEqual(football["structured_data"]["completed_matches_with_events"], 1)
+        self.assertEqual(football["structured_data"]["completed_matches_without_events"], 1)
+        self.assertEqual(football["structured_data"]["completed_match_event_coverage_pct"], 50.0)
+        self.assertEqual(football["structured_data"]["completed_matches_with_xg"], 1)
+        self.assertEqual(football["structured_data"]["completed_match_xg_coverage_pct"], 50.0)
+        self.assertEqual(football["structured_data"]["completed_matches_with_player_stats"], 1)
+        self.assertEqual(football["structured_data"]["completed_match_player_stat_coverage_pct"], 50.0)
         self.assertEqual(football["structured_data"]["completed_match_stat_coverage_pct"], 100.0)
         self.assertIn("do not prove completeness", report["limitations"][0])
 
