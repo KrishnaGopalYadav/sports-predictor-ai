@@ -17,6 +17,8 @@ Cricsheet JSON match data is published under ODC-BY 1.0. Preserve attribution an
 
 The admin-only `GET /api/v1/data/coverage` endpoint reports persisted cricket matches, entities, structured innings/batting/bowling/delivery coverage and format/gender/team-type breakdowns. It reports database coverage, not source-wide completeness.
 
+For football, the same endpoint reports completed-match event coverage, expected-goals coverage and player-stat coverage separately, including matches with no event records. A completed match with no event file can have a verified score and match-stat row while its xG/player/event data remains unknown. The Operations UI exposes these percentages so a match-stat row cannot be mistaken for a complete event feed.
+
 ## Football: StatsBomb Open Data
 
 The StatsBomb importer accepts a local checkout/export root containing `data/matches` and `data/events`; it intentionally does not download the repository or imply commercial-feed rights. It validates match IDs, dates and final scores, retains valid completed match results even when event files are absent, and leaves unavailable event/player statistics null rather than fabricating them.
