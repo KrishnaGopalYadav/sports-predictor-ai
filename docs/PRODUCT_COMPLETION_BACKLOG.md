@@ -161,3 +161,12 @@ The market scan is a point-in-time snapshot checked 2026-12-13 and should be ref
 ## Market benchmark and product feature decisions
 
 See [`COMPETITIVE_LANDSCAPE_AND_FEATURE_CATALOG_2026-12-13.md`](COMPETITIVE_LANDSCAPE_AND_FEATURE_CATALOG_2026-12-13.md) for a representative scan across 28+ countries/markets, citations, the consolidated feature catalog and brainstormed differentiators. Convert the catalog into implementation issues only after product prioritizes each capability and data/legal owners confirm source rights. The immediate private-validation scope remains narrow: reliable source coverage, event correction/replay, calibrated prediction ledger and the 2–3 month prospective observation. Product-wide score apps, user personalization, richer player forecasts, multi-sport expansion, media and scale work are subsequent phases with explicit gates.
+
+
+## Verified implementation update — 15 December 2026
+
+- PR #37 merged as `a2030adf089f1344d6ea2505d75db51e157edb4f`. The football coverage API and Operations UI now report completed-match event, xG and player-stat coverage separately, including completed matches with no event records.
+- StatsBomb normalization distinguishes an absent event file (`xG = null`) from a present event feed with no shots (`xG = 0.0`). This prevents missing data from being represented as a measured zero.
+- PR #37 CI passed backend unit tests, PostgreSQL integration, migration checks, `alembic check`, upgrade from the previous supported revision, API startup, prediction/evaluation smoke tests, frontend production build, Compose and platform configuration validation.
+- Main's post-merge workflows are running; production deployment remains skipped by the explicit deployment gate.
+- Actual full Cricsheet archive ingestion and full StatsBomb Open Data ingestion into the owner's database are still not proven. The next acquisition milestone is to verify backup/restore, inspect the real database revision, run source ingestion with coverage manifests, and compare source-wide versus persisted coverage.

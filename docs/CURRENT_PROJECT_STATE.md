@@ -6,8 +6,8 @@ This is a remote GitHub audit. It does not claim access to the owner's Mac, Dock
 
 Repository: `KrishnaGopalYadav/sports-predictor-ai`
 Default branch: `main`
-Audited main SHA: `48acf272f0153e74be0a27174f4d6a2fc73b9701`
-Audit date: 2026-12-14
+Audited main SHA: `a2030adf089f1344d6ea2505d75db51e157edb4f`
+Audit date: 2026-12-15
 
 ## Current repository state
 
@@ -131,3 +131,15 @@ PR #32's synthetic archive fixtures and PR #35's synthetic StatsBomb directory f
 ## Explicit non-claims
 
 This audit does not certify the local database, actual ingestion of the consolidated Cricsheet archive or full StatsBomb Open Data checkout, real-world provider coverage, trained/calibrated prediction quality, or public deployment. The production deployment workflow remained gated and its deploy job was skipped.
+
+
+## Repository continuation update — 15 December 2026
+
+- Latest main commit at this audit: `a2030adf089f1344d6ea2505d75db51e157edb4f`.
+- PR #27 is closed and merged (2026-12-14). Its original PR description listed local validation as pending, but the subsequent repository audit records that disposable-PostgreSQL CI validated fresh migration, `alembic check`, upgrade from `0014_account_security`, API startup and end-to-end checks. The owner's local and Railway databases remain unverified.
+- PR #37 (football event and xG coverage diagnostics) was reviewed against its seven-file patch and merged by squash on 2026-12-15 as `a2030adf089f1344d6ea2505d75db51e157edb4f`.
+- PR #37 CI passed backend unit tests, PostgreSQL integration, migration-chain validation, `alembic check`, prior-revision upgrade, API startup, prediction/evaluation smoke tests, frontend production build, Docker Compose and platform configuration checks.
+- The post-merge main workflows are running as of this audit. Production deploy was skipped by the existing `ENABLE_PRODUCTION_DEPLOY` gate; no deployment was initiated.
+- The current feature branch inventory includes many historical branches whose commits remain divergent because work was squash-merged. Compare file-level diffs and PR history before treating commit graph counts as unmerged work. Branches associated with merged PRs #27 and #31–#37 must not be cherry-picked wholesale.
+- Latest repository tree contains migrations `0000` through `0016`, including the explicit merge revision `0012_merge_live_eval_monitoring`. Alembic environment imports app models, sport models, feature/backtest/evidence/platform models, model registry and user models.
+- No direct access was available to the owner's Mac, local Docker volumes, local PostgreSQL, Railway database or uncommitted Codex workspace. Actual DB revision, row counts, backup/restore integrity, full Cricsheet archive ingestion and full StatsBomb checkout ingestion remain unverified.
