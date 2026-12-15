@@ -1,6 +1,6 @@
 from sqlalchemy import create_engine, inspect
 
-from app.scripts import certify_database
+from scripts import certify_database
 
 
 def test_certification_is_read_only_and_reports_missing_schema(monkeypatch):
