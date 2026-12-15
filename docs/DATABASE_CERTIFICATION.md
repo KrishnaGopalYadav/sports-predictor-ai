@@ -19,7 +19,7 @@ docker compose exec api python -m scripts.certify_database
 If the script is not importable as a package in the current image, run it directly:
 
 ```sh
-docker compose exec api python scripts/certify_database.py
+docker compose exec api sh -c 'PYTHONPATH=/app python /app/scripts/certify_database.py'
 ```
 
 Save a report inside the mounted data directory:
